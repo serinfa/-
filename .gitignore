@@ -1,2 +1,6 @@
 __pycache__/
 *.pyc
+
+# CanSat ground station
+cansat/ground_station/logs/
+__pycache__/

@@ -1,0 +1,643 @@
+// ============================================================================
+//  CanSat_R4 — Arduino UNO R4 WiFi 캔위성 비행 소프트웨어
+//
+//  센서
+//    - ArduCAM Mini 2MP (OV2640, SPI + I2C)  : JPEG 사진
+//    - AHT20 + BMP280 (I2C)                    : 온도 / 습도 / 기압 / 고도
+//    - MPU6050 호환 (I2C)                      : 가속도 / 자이로 / 자세(roll, pitch)
+//    - NEO-7M GPS (Serial1, 9600bps)           : 위도 / 경도 / GPS 고도 / 속도
+//
+//  통신 (Wi-Fi, 기본: 캔위성이 직접 AP를 만듦)
+//    http://192.168.4.1/            웹 대시보드 (휴대폰/노트북 브라우저)
+//    http://192.168.4.1/data        텔레메트리 JSON
+//    http://192.168.4.1/capture     JPEG 사진 촬영 후 전송
+//    http://192.168.4.1/zero        현재 위치를 고도 0m 기준으로 재설정
+//    http://192.168.4.1/res?r=0..3  카메라 해상도 변경
+//
+//  필요한 라이브러리 (라이브러리 매니저에서 설치)
+//    - Adafruit AHTX0, Adafruit BMP280 Library (의존성 함께 설치)
+//    - TinyGPSPlus (Mikal Hart)
+//    * ArduCAM 라이브러리는 필요 없음 (R4 미지원 → arducam_mini.h 로 대체)
+// ============================================================================
+#include <WiFiS3.h>
+#include <Wire.h>
+#include <SPI.h>
+#include <Adafruit_AHTX0.h>
+#include <Adafruit_BMP280.h>
+#include <TinyGPSPlus.h>
+#include <math.h>
+
+#include "config.h"
+#include "arducam_mini.h"
+#include "dashboard.h"
+
+// ---------------------------------------------------------------------------
+//  전역 객체
+// ---------------------------------------------------------------------------
+Adafruit_AHTX0  aht;
+Adafruit_BMP280 bmp;          // 기본 Wire 사용
+TinyGPSPlus     gps;
+ArduCamMini     cam(CAM_CS_PIN);
+WiFiServer      server(HTTP_PORT);
+
+const uint8_t MPU_ADDR = 0x68;
+
+// 센서 상태
+bool ahtOk = false, bmpOk = false, mpuOk = false, camOk = false;
+uint8_t mpuWhoAmI = 0;
+uint8_t bmpAddr = 0;
+
+// ---------------------------------------------------------------------------
+//  텔레메트리 데이터
+// ---------------------------------------------------------------------------
+struct Telemetry {
+  // 환경
+  float ahtTemp = NAN, humidity = NAN;
+  float bmpTemp = NAN, pressure = NAN;      // hPa
+  float altitude = NAN;                     // 지상 기준 상대 고도 (m)
+  float altitudeAbs = NAN;                  // 해면 기준 고도 (m)
+  float vSpeed = 0;                         // 수직 속도 (m/s)
+  float maxAlt = 0;
+  // IMU
+  float ax = 0, ay = 0, az = 0;             // g
+  float gx = 0, gy = 0, gz = 0;             // deg/s
+  float roll = 0, pitch = 0;                // deg
+  float accMag = 0;                         // g
+  float mpuTemp = NAN;
+} tlm;
+
+enum FlightState : uint8_t { ST_STANDBY, ST_ASCENT, ST_DESCENT, ST_LANDED };
+const char* STATE_NAMES[] = {"STANDBY", "ASCENT", "DESCENT", "LANDED"};
+FlightState flightState = ST_STANDBY;
+
+float groundPressure = SEA_LEVEL_HPA;
+float gyroBias[3] = {0, 0, 0};
+uint32_t packetCount = 0;
+uint32_t photoCount = 0;
+uint32_t lastPhotoBytes = 0;
+uint32_t landedSince = 0;
+IPAddress myIP;
+bool apMode = true;
+
+// ---------------------------------------------------------------------------
+//  GPS 수신은 다른 작업 중에도 계속 해야 버퍼가 넘치지 않습니다.
+// ---------------------------------------------------------------------------
+void serviceGps() {
+  while (Serial1.available()) gps.encode(Serial1.read());
+}
+
+// ============================================================================
+//  MPU6050 (호환 칩도 동작하도록 레지스터 직접 접근, WHO_AM_I 검사 안 함)
+// ============================================================================
+bool mpuWrite(uint8_t reg, uint8_t val) {
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(reg);
+  Wire.write(val);
+  return Wire.endTransmission() == 0;
+}
+
+bool mpuRead(uint8_t reg, uint8_t* buf, uint8_t n) {
+  Wire.beginTransmission(MPU_ADDR);
+  Wire.write(reg);
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom((uint8_t)MPU_ADDR, (size_t)n) != n) return false;
+  for (uint8_t i = 0; i < n; i++) buf[i] = Wire.read();
+  return true;
+}
+
+bool mpuBegin() {
+  if (!mpuWrite(0x6B, 0x80)) return false;  // 리셋
+  delay(100);
+  mpuWrite(0x6B, 0x01);                     // 깨우기, PLL(X 자이로) 클럭
+  delay(50);
+  mpuWrite(0x1A, 0x03);                     // DLPF 44Hz
+  mpuWrite(0x19, 0x04);                     // 샘플레이트 200Hz
+  mpuWrite(0x1B, 0x08);                     // 자이로 ±500 dps
+  mpuWrite(0x1C, 0x10);                     // 가속도 ±8 g (낙하산 전개 충격 대비)
+  mpuRead(0x75, &mpuWhoAmI, 1);
+  return true;
+}
+
+bool mpuReadRaw(float a[3], float g[3], float* tempC) {
+  uint8_t b[14];
+  if (!mpuRead(0x3B, b, 14)) return false;
+  int16_t r[7];
+  for (int i = 0; i < 7; i++) r[i] = (int16_t)((b[2 * i] << 8) | b[2 * i + 1]);
+  for (int i = 0; i < 3; i++) a[i] = r[i] / 4096.0f;        // ±8g → 4096 LSB/g
+  for (int i = 0; i < 3; i++) g[i] = r[4 + i] / 65.5f;      // ±500dps → 65.5 LSB/dps
+  *tempC = r[3] / 340.0f + 36.53f;
+  return true;
+}
+
+void mpuCalibrateGyro() {
+  // 부팅 시 캔위성을 가만히 두세요 (약 1초)
+  float sum[3] = {0, 0, 0}, a[3], g[3], t;
+  int n = 0;
+  for (int i = 0; i < 200; i++) {
+    if (mpuReadRaw(a, g, &t)) {
+      for (int k = 0; k < 3; k++) sum[k] += g[k];
+      n++;
+    }
+    delay(5);
+  }
+  if (n > 0) for (int k = 0; k < 3; k++) gyroBias[k] = sum[k] / n;
+}
+
+void updateImu() {
+  static uint32_t lastUs = micros();
+  float a[3], g[3], t;
+  if (!mpuOk || !mpuReadRaw(a, g, &t)) return;
+
+  uint32_t nowUs = micros();
+  float dt = (nowUs - lastUs) * 1e-6f;
+  lastUs = nowUs;
+  if (dt <= 0 || dt > 0.5f) dt = IMU_PERIOD_MS / 1000.0f;
+
+  tlm.ax = a[0]; tlm.ay = a[1]; tlm.az = a[2];
+  tlm.gx = g[0] - gyroBias[0];
+  tlm.gy = g[1] - gyroBias[1];
+  tlm.gz = g[2] - gyroBias[2];
+  tlm.mpuTemp = t;
+  tlm.accMag = sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+
+  // 상보 필터: 자이로 적분 + 가속도 기울기 보정
+  float accRoll  = atan2f(a[1], a[2]) * RAD_TO_DEG;
+  float accPitch = atan2f(-a[0], sqrtf(a[1] * a[1] + a[2] * a[2])) * RAD_TO_DEG;
+  // 자유낙하/충격 중에는 가속도 기울기가 의미 없으므로 자이로만 사용
+  float k = (tlm.accMag > 0.7f && tlm.accMag < 1.3f) ? 0.98f : 1.0f;
+  tlm.roll  = k * (tlm.roll  + tlm.gx * dt) + (1 - k) * accRoll;
+  tlm.pitch = k * (tlm.pitch + tlm.gy * dt) + (1 - k) * accPitch;
+}
+
+// ============================================================================
+//  기압 / 온습도
+// ============================================================================
+float pressureToAltitude(float hPa, float refHPa) {
+  return 44330.0f * (1.0f - powf(hPa / refHPa, 0.1903f));
+}
+
+void calibrateGround() {
+  if (!bmpOk) return;
+  float sum = 0;
+  int n = 0;
+  for (int i = 0; i < GROUND_SAMPLES; i++) {
+    float p = bmp.readPressure();
+    if (!isnan(p) && p > 10000) { sum += p / 100.0f; n++; }
+    delay(30);
+  }
+  if (n > 0) groundPressure = sum / n;
+  tlm.maxAlt = 0;
+  tlm.vSpeed = 0;
+  flightState = ST_STANDBY;
+}
+
+void updateBaro() {
+  if (!bmpOk) return;
+  static uint32_t lastMs = 0;
+  static float lastAlt = NAN;
+
+  float p = bmp.readPressure();
+  if (isnan(p) || p < 10000) return;
+  tlm.pressure = p / 100.0f;
+  tlm.bmpTemp = bmp.readTemperature();
+  tlm.altitude = pressureToAltitude(tlm.pressure, groundPressure);
+  tlm.altitudeAbs = pressureToAltitude(tlm.pressure, SEA_LEVEL_HPA);
+
+  uint32_t now = millis();
+  if (!isnan(lastAlt) && lastMs != 0) {
+    float dt = (now - lastMs) / 1000.0f;
+    if (dt > 0) {
+      float v = (tlm.altitude - lastAlt) / dt;
+      tlm.vSpeed = 0.8f * tlm.vSpeed + 0.2f * v;    // 저역 통과 필터
+    }
+  }
+  lastAlt = tlm.altitude;
+  lastMs = now;
+  if (tlm.altitude > tlm.maxAlt) tlm.maxAlt = tlm.altitude;
+
+  // 비행 상태 판정
+  switch (flightState) {
+    case ST_STANDBY:
+      if (tlm.altitude > LAUNCH_ALT_M && tlm.vSpeed > 1.0f) flightState = ST_ASCENT;
+      break;
+    case ST_ASCENT:
+      if (tlm.altitude < tlm.maxAlt - APOGEE_DROP_M) flightState = ST_DESCENT;
+      break;
+    case ST_DESCENT:
+      if (tlm.altitude < LANDED_ALT_M && fabsf(tlm.vSpeed) < 0.5f) {
+        if (landedSince == 0) landedSince = now;
+        if (now - landedSince > 5000) flightState = ST_LANDED;
+      } else {
+        landedSince = 0;
+      }
+      break;
+    case ST_LANDED:
+      break;
+  }
+}
+
+void updateAht() {
+  if (!ahtOk) return;
+  sensors_event_t hum, temp;
+  if (aht.getEvent(&hum, &temp)) {      // 내부에서 ~80ms 대기
+    tlm.ahtTemp = temp.temperature;
+    tlm.humidity = hum.relative_humidity;
+  }
+}
+
+// ============================================================================
+//  JSON 작성기 (고정 버퍼, printf %f 에 의존하지 않음)
+// ============================================================================
+class JsonWriter {
+public:
+  char buf[1100];
+  size_t n = 0;
+  bool first = true;
+
+  void begin() { n = 0; first = true; put('{'); }
+  void end() { put('}'); buf[n] = 0; }
+
+  void num(const char* k, double v, uint8_t dec) {
+    key(k);
+    if (isnan(v) || isinf(v)) { putStr("null"); return; }
+    if (v < 0) { put('-'); v = -v; }
+    double scale = 1;
+    for (uint8_t i = 0; i < dec; i++) scale *= 10;
+    uint64_t x = (uint64_t)(v * scale + 0.5);
+    uint64_t ip = x / (uint64_t)scale;
+    uint64_t fp = x % (uint64_t)scale;
+    putU(ip);
+    if (dec) {
+      put('.');
+      char tmp[12];
+      for (int i = dec - 1; i >= 0; i--) { tmp[i] = '0' + (fp % 10); fp /= 10; }
+      for (uint8_t i = 0; i < dec; i++) put(tmp[i]);
+    }
+  }
+  void integer(const char* k, long v) {
+    key(k);
+    if (v < 0) { put('-'); v = -v; }
+    putU((uint64_t)v);
+  }
+  void boolean(const char* k, bool v) { key(k); putStr(v ? "true" : "false"); }
+  void str(const char* k, const char* v) {
+    key(k); put('"');
+    for (; *v; v++) { if (*v == '"' || *v == '\\') put('\\'); put(*v); }
+    put('"');
+  }
+
+private:
+  void put(char c) { if (n < sizeof(buf) - 1) buf[n++] = c; }
+  void putStr(const char* s) { while (*s) put(*s++); }
+  void putU(uint64_t v) {
+    char tmp[21]; int i = 0;
+    do { tmp[i++] = '0' + (v % 10); v /= 10; } while (v);
+    while (i--) put(tmp[i]);
+  }
+  void key(const char* k) {
+    if (!first) put(',');
+    first = false;
+    put('"'); putStr(k); put('"'); put(':');
+  }
+};
+
+JsonWriter json;
+
+void buildTelemetryJson() {
+  packetCount++;
+  json.begin();
+  json.integer("pkt", packetCount);
+  json.integer("ms", millis());
+  json.str("state", STATE_NAMES[flightState]);
+  // 환경
+  json.num("temp", tlm.ahtTemp, 2);
+  json.num("hum", tlm.humidity, 1);
+  json.num("btemp", tlm.bmpTemp, 2);
+  json.num("press", tlm.pressure, 2);
+  json.num("alt", tlm.altitude, 2);
+  json.num("alt_abs", tlm.altitudeAbs, 1);
+  json.num("vs", tlm.vSpeed, 2);
+  json.num("max_alt", tlm.maxAlt, 2);
+  json.num("ground_hpa", groundPressure, 2);
+  // IMU
+  json.num("ax", tlm.ax, 3); json.num("ay", tlm.ay, 3); json.num("az", tlm.az, 3);
+  json.num("gx", tlm.gx, 2); json.num("gy", tlm.gy, 2); json.num("gz", tlm.gz, 2);
+  json.num("roll", tlm.roll, 1); json.num("pitch", tlm.pitch, 1);
+  json.num("acc", tlm.accMag, 3);
+  // GPS
+  bool fix = gps.location.isValid() && gps.location.age() < 3000;
+  json.boolean("fix", fix);
+  json.num("lat", fix ? gps.location.lat() : NAN, 6);
+  json.num("lon", fix ? gps.location.lng() : NAN, 6);
+  json.num("galt", gps.altitude.isValid() ? gps.altitude.meters() : NAN, 1);
+  json.num("gspd", gps.speed.isValid() ? gps.speed.kmph() : NAN, 1);
+  json.num("course", gps.course.isValid() ? gps.course.deg() : NAN, 1);
+  json.integer("sats", gps.satellites.isValid() ? (long)gps.satellites.value() : 0);
+  json.num("hdop", gps.hdop.isValid() ? gps.hdop.hdop() : NAN, 1);
+  char tbuf[12] = "--:--:--";
+  if (gps.time.isValid())
+    snprintf(tbuf, sizeof(tbuf), "%02d:%02d:%02d", gps.time.hour(), gps.time.minute(), gps.time.second());
+  json.str("utc", tbuf);
+  json.integer("gps_chars", (long)gps.charsProcessed());
+  // 시스템
+  json.boolean("aht_ok", ahtOk);
+  json.boolean("bmp_ok", bmpOk);
+  json.boolean("mpu_ok", mpuOk);
+  json.boolean("cam_ok", camOk);
+  json.str("cam_res", ArduCamMini::resName(cam.resolution()));
+  json.integer("photos", photoCount);
+  json.integer("photo_bytes", lastPhotoBytes);
+  json.integer("rssi", apMode ? 0 : WiFi.RSSI());
+  json.end();
+}
+
+// ============================================================================
+//  Wi-Fi
+// ============================================================================
+void startAccessPoint() {
+  apMode = true;
+  WiFi.config(IPAddress(192, 168, 4, 1));
+  int st = WiFi.beginAP(AP_SSID, AP_PASSWORD, AP_CHANNEL);
+  if (st != WL_AP_LISTENING) {
+    Serial.println(F("[WiFi] AP 시작 실패"));
+  }
+  delay(2000);
+  myIP = WiFi.localIP();
+  Serial.print(F("[WiFi] AP 모드  SSID: ")); Serial.print(AP_SSID);
+  Serial.print(F("  PW: ")); Serial.println(AP_PASSWORD);
+}
+
+bool connectStation() {
+  apMode = false;
+  Serial.print(F("[WiFi] 접속 시도: ")); Serial.println(STA_SSID);
+  uint32_t t0 = millis();
+  // WiFi.begin() 은 내부에서 몇 초간 접속을 기다립니다. 실패하면 다시 시도.
+  while (WiFi.begin(STA_SSID, STA_PASSWORD) != WL_CONNECTED) {
+    if (millis() - t0 > STA_TIMEOUT_MS) return false;
+    Serial.print('.');
+    delay(1000);
+  }
+  // IP 할당 대기
+  t0 = millis();
+  while (WiFi.localIP() == IPAddress(0, 0, 0, 0) && millis() - t0 < 10000) delay(200);
+  myIP = WiFi.localIP();
+  Serial.println();
+  return true;
+}
+
+void setupWifi() {
+  if (WiFi.status() == WL_NO_MODULE) {
+    Serial.println(F("[WiFi] 모듈 응답 없음! (보드 확인)"));
+    return;
+  }
+  Serial.print(F("[WiFi] 펌웨어: ")); Serial.println(WiFi.firmwareVersion());
+#if WIFI_MODE == WIFI_MODE_STA
+  if (!connectStation()) {
+    Serial.println(F("[WiFi] 공유기 접속 실패 → AP 모드로 전환"));
+    WiFi.disconnect();
+    startAccessPoint();
+  }
+#else
+  startAccessPoint();
+#endif
+  server.begin();
+  Serial.print(F("[WiFi] 대시보드 주소: http://")); Serial.println(myIP);
+}
+
+// ============================================================================
+//  HTTP 서버
+// ============================================================================
+void sendHeader(WiFiClient& c, int code, const char* type, long len) {
+  c.print(F("HTTP/1.1 "));
+  c.print(code);
+  c.println(code == 200 ? F(" OK") : F(" Error"));
+  c.print(F("Content-Type: ")); c.println(type);
+  if (len >= 0) { c.print(F("Content-Length: ")); c.println(len); }
+  c.println(F("Access-Control-Allow-Origin: *"));
+  c.println(F("Cache-Control: no-store"));
+  c.println(F("Connection: close"));
+  c.println();
+}
+
+void writeAll(WiFiClient& c, const uint8_t* p, size_t len) {
+  while (len > 0 && c.connected()) {
+    size_t chunk = len > 1024 ? 1024 : len;
+    size_t w = c.write(p, chunk);
+    if (w == 0) { delay(2); continue; }
+    p += w; len -= w;
+    serviceGps();
+  }
+}
+
+void sendText(WiFiClient& c, int code, const char* type, const char* body) {
+  size_t len = strlen(body);
+  sendHeader(c, code, type, len);
+  writeAll(c, (const uint8_t*)body, len);
+}
+
+void handleCapture(WiFiClient& c) {
+  if (!camOk) { sendText(c, 503, "text/plain", "camera not available"); return; }
+  uint32_t len = cam.capture(serviceGps);
+  if (len == 0) { sendText(c, 500, "text/plain", "capture failed"); return; }
+
+  // JPEG(FFD8 ~ FFD9) 구간만 골라서 전송. 정확한 크기는 끝나야 알 수 있으므로
+  // Content-Length 없이 보내고 연결을 닫아 끝을 알립니다.
+  sendHeader(c, 200, "image/jpeg", -1);
+  static uint8_t out[512];
+  size_t o = 0;
+  uint32_t sent = 0;
+  bool inJpeg = false;
+  uint8_t prev = 0, cur = 0;
+
+  cam.beginBurst();
+  for (uint32_t i = 0; i < len; i++) {
+    prev = cur;
+    cur = cam.readByte();
+    if (!inJpeg) {
+      if (prev == 0xFF && cur == 0xD8) { inJpeg = true; out[o++] = 0xFF; out[o++] = 0xD8; }
+      continue;
+    }
+    out[o++] = cur;
+    bool eoi = (prev == 0xFF && cur == 0xD9);
+    if (o == sizeof(out) || eoi) {
+      writeAll(c, out, o);       // CS가 LOW인 동안 Wi-Fi 전송해도 됨 (Wi-Fi는 UART 사용)
+      sent += o; o = 0;
+    }
+    if (eoi) break;
+  }
+  cam.endBurst();
+  photoCount++;
+  lastPhotoBytes = sent;
+  Serial.print(F("[CAM] 사진 전송: ")); Serial.print(sent); Serial.println(F(" bytes"));
+}
+
+// 쿼리스트링에서 값 하나 읽기 ("/res?r=2" → r = 2)
+int queryInt(const String& path, const char* key, int def) {
+  String k = String(key) + "=";
+  int i = path.indexOf(k);
+  if (i < 0) return def;
+  return path.substring(i + k.length()).toInt();
+}
+
+void handleClient() {
+  WiFiClient c = server.available();
+  if (!c) return;
+
+  // 요청 첫 줄: "GET /path HTTP/1.1"
+  String line;
+  line.reserve(96);
+  uint32_t t0 = millis();
+  bool gotLine = false;
+  while (c.connected() && millis() - t0 < 1500) {
+    if (!c.available()) { serviceGps(); continue; }
+    char ch = c.read();
+    if (ch == '\n') { gotLine = true; break; }
+    if (ch != '\r' && line.length() < 200) line += ch;
+  }
+  if (!gotLine) { c.stop(); return; }
+  // 나머지 헤더는 빈 줄까지 버림
+  int blank = 0;
+  t0 = millis();
+  while (c.connected() && millis() - t0 < 500 && blank < 2) {
+    if (!c.available()) continue;
+    char ch = c.read();
+    if (ch == '\n') blank++;
+    else if (ch != '\r') blank = 0;
+  }
+
+  int s1 = line.indexOf(' ');
+  int s2 = line.indexOf(' ', s1 + 1);
+  String path = (s1 > 0 && s2 > s1) ? line.substring(s1 + 1, s2) : String("/");
+
+  if (path == "/" || path.startsWith("/index")) {
+    size_t len = strlen(DASHBOARD_HTML);
+    sendHeader(c, 200, "text/html; charset=utf-8", len);
+    writeAll(c, (const uint8_t*)DASHBOARD_HTML, len);
+  } else if (path.startsWith("/data")) {
+    buildTelemetryJson();
+    sendText(c, 200, "application/json", json.buf);
+  } else if (path.startsWith("/capture")) {
+    handleCapture(c);
+  } else if (path.startsWith("/zero")) {
+    calibrateGround();
+    sendText(c, 200, "application/json", "{\"ok\":true}");
+  } else if (path.startsWith("/res")) {
+    int r = constrain(queryInt(path, "r", 1), 0, 3);
+    if (camOk) cam.setResolution(r);
+    sendText(c, 200, "application/json", camOk ? "{\"ok\":true}" : "{\"ok\":false}");
+  } else {
+    sendText(c, 404, "text/plain", "not found");
+  }
+  delay(1);
+  c.stop();
+}
+
+// ============================================================================
+//  I2C 스캔 (배선 확인용)
+// ============================================================================
+void scanI2C() {
+  Serial.print(F("[I2C] 발견된 주소:"));
+  for (uint8_t a = 1; a < 127; a++) {
+    Wire.beginTransmission(a);
+    if (Wire.endTransmission() == 0) { Serial.print(F(" 0x")); Serial.print(a, HEX); }
+  }
+  Serial.println();
+  Serial.println(F("      (0x30=카메라, 0x38=AHT20, 0x76/0x77=BMP280, 0x68=MPU6050)"));
+}
+
+void printStatus() {
+  Serial.print(F("[TLM] alt=")); Serial.print(tlm.altitude, 2);
+  Serial.print(F("m P=")); Serial.print(tlm.pressure, 2);
+  Serial.print(F("hPa T=")); Serial.print(tlm.ahtTemp, 1);
+  Serial.print(F("C H=")); Serial.print(tlm.humidity, 0);
+  Serial.print(F("% roll=")); Serial.print(tlm.roll, 0);
+  Serial.print(F(" pitch=")); Serial.print(tlm.pitch, 0);
+  Serial.print(F(" GPS sats=")); Serial.print(gps.satellites.value());
+  if (gps.location.isValid()) {
+    Serial.print(F(" ")); Serial.print(gps.location.lat(), 6);
+    Serial.print(F(",")); Serial.print(gps.location.lng(), 6);
+  } else if (gps.charsProcessed() < 10) {
+    Serial.print(F(" (GPS 데이터 없음: 배선 확인)"));
+  }
+  Serial.print(F(" state=")); Serial.println(STATE_NAMES[flightState]);
+}
+
+// ============================================================================
+//  setup / loop
+// ============================================================================
+void setup() {
+  Serial.begin(115200);
+  uint32_t t0 = millis();
+  while (!Serial && millis() - t0 < 2000) {}   // USB 없이도 부팅되도록 최대 2초만 대기
+  Serial.println(F("\n===== CanSat R4 부팅 ====="));
+
+  Serial1.begin(GPS_BAUD);
+  Wire.begin();
+  Wire.setClock(100000);
+  SPI.begin();
+
+  scanI2C();
+
+  // AHT20
+  ahtOk = aht.begin();
+  Serial.println(ahtOk ? F("[OK] AHT20") : F("[실패] AHT20 (0x38)"));
+
+  // BMP280 (모듈마다 0x77 또는 0x76, 칩 ID 0x58=BMP280 / 0x60=BME280)
+  const uint8_t addrs[2] = {0x77, 0x76};
+  for (uint8_t i = 0; i < 2 && !bmpOk; i++) {
+    if (bmp.begin(addrs[i], BMP280_CHIPID) || bmp.begin(addrs[i], 0x60)) {
+      bmpOk = true;
+      bmpAddr = addrs[i];
+    }
+  }
+  if (bmpOk) {
+    bmp.setSampling(Adafruit_BMP280::MODE_NORMAL,
+                    Adafruit_BMP280::SAMPLING_X2,     // 온도
+                    Adafruit_BMP280::SAMPLING_X16,    // 기압
+                    Adafruit_BMP280::FILTER_X4,
+                    Adafruit_BMP280::STANDBY_MS_1);
+    Serial.print(F("[OK] BMP280 @0x")); Serial.println(bmpAddr, HEX);
+  } else {
+    Serial.println(F("[실패] BMP280 (0x76/0x77)"));
+  }
+
+  // MPU6050
+  mpuOk = mpuBegin();
+  if (mpuOk) {
+    Serial.print(F("[OK] MPU6050 WHO_AM_I=0x")); Serial.println(mpuWhoAmI, HEX);
+    Serial.println(F("     자이로 보정 중... 움직이지 마세요"));
+    mpuCalibrateGyro();
+  } else {
+    Serial.println(F("[실패] MPU6050 (0x68)"));
+  }
+
+  // 카메라
+  uint8_t camErr = cam.begin(CAM_DEFAULT_RES);
+  camOk = (camErr == 0);
+  if (camOk) { Serial.print(F("[OK] ArduCAM OV2640 ")); Serial.println(ArduCamMini::resName(cam.resolution())); }
+  else if (camErr == 1) Serial.println(F("[실패] 카메라 SPI (CS=D7, D11~D13 배선 확인)"));
+  else Serial.println(F("[실패] 카메라 I2C (SDA/SCL 배선 확인)"));
+
+  // 지상 기준 기압
+  delay(200);
+  calibrateGround();
+  Serial.print(F("[OK] 지상 기준 기압: ")); Serial.print(groundPressure, 2); Serial.println(F(" hPa"));
+
+  setupWifi();
+  updateAht();
+  Serial.println(F("===== 준비 완료 ====="));
+}
+
+void loop() {
+  static uint32_t tImu = 0, tBaro = 0, tAht = 0, tSer = 0;
+  uint32_t now = millis();
+
+  serviceGps();
+
+  if (now - tImu >= IMU_PERIOD_MS)   { tImu = now;  updateImu(); }
+  if (now - tBaro >= BARO_PERIOD_MS) { tBaro = now; updateBaro(); }
+  if (now - tAht >= AHT_PERIOD_MS)   { tAht = now;  updateAht(); }
+  if (now - tSer >= SERIAL_PERIOD_MS){ tSer = now;  printStatus(); }
+
+  handleClient();
+}
