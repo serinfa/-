@@ -28,12 +28,12 @@
 
 // ---------------------------------------------------------------------------
 // 2) 핀 배치 (UNO R4 WiFi)
-//    ArduCAM Mini 2MP : CS=D7, MOSI=D11, MISO=D12, SCK=D13, SDA/SCL(I2C)
+//    ArduCAM Mini 2MP : CS=D10, MOSI=D11, MISO=D12, SCK=D13, SDA/SCL(I2C)
 //    AHT20+BMP280     : SDA/SCL(I2C)
 //    MPU6050          : SDA/SCL(I2C)
 //    NEO-7M GPS       : GPS TX -> D0(RX1),  GPS RX <- D1(TX1) (선택)
 // ---------------------------------------------------------------------------
-#define CAM_CS_PIN    7
+#define CAM_CS_PIN    10
 #define GPS_BAUD      9600
 
 // ---------------------------------------------------------------------------

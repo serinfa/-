@@ -615,7 +615,7 @@ void setup() {
   uint8_t camErr = cam.begin(CAM_DEFAULT_RES);
   camOk = (camErr == 0);
   if (camOk) { Serial.print(F("[OK] ArduCAM OV2640 ")); Serial.println(ArduCamMini::resName(cam.resolution())); }
-  else if (camErr == 1) Serial.println(F("[실패] 카메라 SPI (CS=D7, D11~D13 배선 확인)"));
+  else if (camErr == 1) Serial.println(F("[실패] 카메라 SPI (CS=D10, D11~D13 배선 확인)"));
   else Serial.println(F("[실패] 카메라 I2C (SDA/SCL 배선 확인)"));
 
   // 지상 기준 기압
