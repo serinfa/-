@@ -263,7 +263,7 @@ class GroundStation(tk.Tk):
         ttk.Label(row2, text="자동 촬영").pack(side="left")
         self.auto_var = tk.StringVar(value="끔")
         ttk.Combobox(row2, textvariable=self.auto_var, width=8, state="readonly",
-                     values=["끔", "5초", "10초", "30초", "60초"]).pack(side="left", padx=4)
+                     values=["끔", "연속", "1초", "2초", "3초", "5초", "10초", "30초", "60초"]).pack(side="left", padx=4)
 
         # 하단 메시지
         self.msg_var = tk.StringVar(value="PC를 캔위성 Wi-Fi(CANSAT-R4)에 연결한 뒤 [연결]을 누르세요.")
@@ -406,6 +406,8 @@ class GroundStation(tk.Tk):
     def _on_image(self, data, seconds):
         self.capturing = False
         self.last_auto_capture = time.time()
+        if self.auto_var.get() == "연속":
+            self.after(150, self._capture)   # 받자마자 다음 촬영 (사이에 텔레메트리 수신)
         name = datetime.now().strftime("img_%H%M%S_%f")[:-3] + ".jpg"
         if self.session_dir:
             path = os.path.join(self.session_dir, "images", name)
@@ -490,8 +492,8 @@ class GroundStation(tk.Tk):
 
         auto = self.auto_var.get()
         if alive and auto != "끔" and not self.capturing:
-            sec = int(auto.rstrip("초"))
-            if time.time() - self.last_auto_capture > sec:
+            sec = 0 if auto == "연속" else int(auto.rstrip("초"))
+            if time.time() - self.last_auto_capture >= sec:
                 self._capture()
 
         if Figure is not None and self.hist["t"]:

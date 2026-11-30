@@ -452,7 +452,7 @@ void handleCapture(WiFiClient& c) {
   // JPEG(FFD8 ~ FFD9) 구간만 골라서 전송. 정확한 크기는 끝나야 알 수 있으므로
   // Content-Length 없이 보내고 연결을 닫아 끝을 알립니다.
   sendHeader(c, 200, "image/jpeg", -1);
-  static uint8_t out[512];
+  static uint8_t out[1024];   // 한 번에 크게 보낼수록 Wi-Fi 전송이 빨라짐
   size_t o = 0;
   uint32_t sent = 0;
   bool inJpeg = false;

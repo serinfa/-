@@ -85,7 +85,7 @@ a{color:var(--acc)}
 <button class="btn pri" style="margin-top:10px" onclick="capture()" id="capbtn">📷 촬영</button>
 <div class="row">
 <select id="res" onchange="setRes()"><option value="0">160x120</option><option value="1" selected>320x240</option><option value="2">640x480</option><option value="3">800x600</option></select>
-<select id="auto"><option value="0">자동촬영 끔</option><option value="5">5초마다</option><option value="10">10초마다</option><option value="30">30초마다</option></select>
+<select id="auto"><option value="0">자동촬영 끔</option><option value="0.01">연속 (최대한 빠르게)</option><option value="1">1초마다</option><option value="2">2초마다</option><option value="3">3초마다</option><option value="5">5초마다</option><option value="10">10초마다</option><option value="30">30초마다</option></select>
 </div>
 <div class="row"><button onclick="savePhoto()">사진 저장</button></div>
 <div class="k" id="camst" style="margin-top:8px">사진을 누르면 전체 화면으로 봅니다.</div>
