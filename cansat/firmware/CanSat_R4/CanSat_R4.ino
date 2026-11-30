@@ -30,6 +30,7 @@
 #include "config.h"
 #include "arducam_mini.h"
 #include "dashboard.h"
+#include "mobile_dashboard.h"
 #include "status_display.h"
 
 // ---------------------------------------------------------------------------
@@ -503,7 +504,11 @@ void handleClient() {
     if (ch != '\r' && line.length() < 200) line += ch;
   }
   if (!gotLine) { c.stop(); return; }
-  // 나머지 헤더는 빈 줄까지 버림
+  // 나머지 헤더는 빈 줄까지 읽으면서, User-Agent 에 "Mobile" 이 있는지만 확인
+  // (안드로이드/아이폰 브라우저는 "Mobile" 이 들어감 → 휴대폰 화면 제공)
+  static const char MOB[] = "Mobile";
+  uint8_t mobMatch = 0;
+  bool isMobile = false;
   int blank = 0;
   t0 = millis();
   while (c.connected() && millis() - t0 < 500 && blank < 2) {
@@ -511,16 +516,23 @@ void handleClient() {
     char ch = c.read();
     if (ch == '\n') blank++;
     else if (ch != '\r') blank = 0;
+    if (!isMobile) {
+      mobMatch = (ch == MOB[mobMatch]) ? mobMatch + 1 : (ch == MOB[0] ? 1 : 0);
+      if (mobMatch == sizeof(MOB) - 1) isMobile = true;
+    }
   }
 
   int s1 = line.indexOf(' ');
   int s2 = line.indexOf(' ', s1 + 1);
   String path = (s1 > 0 && s2 > s1) ? line.substring(s1 + 1, s2) : String("/");
 
-  if (path == "/" || path.startsWith("/index")) {
-    size_t len = strlen(DASHBOARD_HTML);
+  bool wantMobile = (path == "/m" || path == "/m/") || ((path == "/" || path.startsWith("/index")) && isMobile);
+  bool wantPc = (path == "/pc") || ((path == "/" || path.startsWith("/index")) && !isMobile);
+  if (wantMobile || wantPc) {
+    const char* page = wantMobile ? MOBILE_HTML : DASHBOARD_HTML;
+    size_t len = strlen(page);
     sendHeader(c, 200, "text/html; charset=utf-8", len);
-    writeAll(c, (const uint8_t*)DASHBOARD_HTML, len);
+    writeAll(c, (const uint8_t*)page, len);
   } else if (path.startsWith("/data")) {
     buildTelemetryJson();
     sendText(c, 200, "application/json", json.buf);

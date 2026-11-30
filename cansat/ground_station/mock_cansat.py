@@ -19,13 +19,13 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DASH_H = os.path.join(HERE, "..", "firmware", "CanSat_R4", "dashboard.h")
+FW = os.path.join(HERE, "..", "firmware", "CanSat_R4")
 T0 = time.time()
 state = {"pkt": 0, "photos": 0, "ground": 1008.5, "res": 1}
 
 
-def dashboard_html():
-    src = open(DASH_H, encoding="utf-8").read()
+def page_html(header_file):
+    src = open(os.path.join(FW, header_file), encoding="utf-8").read()
     m = re.search(r'R"rawliteral\((.*)\)rawliteral"', src, re.S)
     return m.group(1).encode("utf-8")
 
@@ -96,8 +96,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         p = self.path
-        if p == "/" or p.startswith("/index"):
-            self._send(200, "text/html; charset=utf-8", dashboard_html())
+        mobile = "Mobile" in self.headers.get("User-Agent", "")
+        if p in ("/m", "/m/") or (p == "/" and mobile):
+            self._send(200, "text/html; charset=utf-8", page_html("mobile_dashboard.h"))
+        elif p == "/pc" or p == "/" or p.startswith("/index"):
+            self._send(200, "text/html; charset=utf-8", page_html("dashboard.h"))
         elif p.startswith("/data"):
             self._send(200, "application/json", json.dumps(telemetry()).encode())
         elif p.startswith("/capture"):

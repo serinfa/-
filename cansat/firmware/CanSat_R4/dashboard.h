@@ -38,6 +38,7 @@ a{color:var(--acc)}
 <span id="state" class="pill">STANDBY</span>
 <span id="pkt" class="pill">패킷 0</span>
 <span id="sens" class="pill">센서</span>
+<a href="/m" class="pill" style="margin-left:auto">📱 휴대폰 화면</a>
 </header>
 <main>
 <section class="card"><h2>고도 (지상 기준)</h2>
