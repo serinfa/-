@@ -30,6 +30,7 @@
 #include "config.h"
 #include "arducam_mini.h"
 #include "dashboard.h"
+#include "status_display.h"
 
 // ---------------------------------------------------------------------------
 //  전역 객체
@@ -78,6 +79,8 @@ uint32_t lastPhotoBytes = 0;
 uint32_t landedSince = 0;
 IPAddress myIP;
 bool apMode = true;
+StatusDisplay statusLed;
+const char* wifiText = "...";   // LED 매트릭스에 표시할 Wi-Fi 상태
 
 // ---------------------------------------------------------------------------
 //  GPS 수신은 다른 작업 중에도 계속 해야 버퍼가 넘치지 않습니다.
@@ -359,41 +362,46 @@ void startAccessPoint() {
   WiFi.config(IPAddress(192, 168, 4, 1));
   int st = WiFi.beginAP(AP_SSID, AP_PASSWORD, AP_CHANNEL);
   if (st != WL_AP_LISTENING) {
-    Serial.println(F("[WiFi] AP 시작 실패"));
+    Log.println(F("[WiFi] AP 시작 실패"));
+    wifiText = "NO";
+  } else {
+    wifiText = "AP";
   }
   delay(2000);
   myIP = WiFi.localIP();
-  Serial.print(F("[WiFi] AP 모드  SSID: ")); Serial.print(AP_SSID);
-  Serial.print(F("  PW: ")); Serial.println(AP_PASSWORD);
+  Log.print(F("[WiFi] AP 모드  SSID: ")); Log.print(AP_SSID);
+  Log.print(F("  PW: ")); Log.println(AP_PASSWORD);
 }
 
 bool connectStation() {
   apMode = false;
-  Serial.print(F("[WiFi] 접속 시도: ")); Serial.println(STA_SSID);
+  Log.print(F("[WiFi] 접속 시도: ")); Log.println(STA_SSID);
   uint32_t t0 = millis();
   // WiFi.begin() 은 내부에서 몇 초간 접속을 기다립니다. 실패하면 다시 시도.
   while (WiFi.begin(STA_SSID, STA_PASSWORD) != WL_CONNECTED) {
     if (millis() - t0 > STA_TIMEOUT_MS) return false;
-    Serial.print('.');
+    Log.print('.');
     delay(1000);
   }
   // IP 할당 대기
   t0 = millis();
   while (WiFi.localIP() == IPAddress(0, 0, 0, 0) && millis() - t0 < 10000) delay(200);
   myIP = WiFi.localIP();
-  Serial.println();
+  Log.println();
+  wifiText = "STA";
   return true;
 }
 
 void setupWifi() {
   if (WiFi.status() == WL_NO_MODULE) {
-    Serial.println(F("[WiFi] 모듈 응답 없음! (보드 확인)"));
+    Log.println(F("[WiFi] 모듈 응답 없음! (보드 확인)"));
+    wifiText = "NO";
     return;
   }
-  Serial.print(F("[WiFi] 펌웨어: ")); Serial.println(WiFi.firmwareVersion());
+  Log.print(F("[WiFi] 펌웨어: ")); Log.println(WiFi.firmwareVersion());
 #if WIFI_MODE == WIFI_MODE_STA
   if (!connectStation()) {
-    Serial.println(F("[WiFi] 공유기 접속 실패 → AP 모드로 전환"));
+    Log.println(F("[WiFi] 공유기 접속 실패 → AP 모드로 전환"));
     WiFi.disconnect();
     startAccessPoint();
   }
@@ -401,7 +409,7 @@ void setupWifi() {
   startAccessPoint();
 #endif
   server.begin();
-  Serial.print(F("[WiFi] 대시보드 주소: http://")); Serial.println(myIP);
+  Log.print(F("[WiFi] 대시보드 주소: http://")); Log.println(myIP);
 }
 
 // ============================================================================
@@ -468,7 +476,7 @@ void handleCapture(WiFiClient& c) {
   cam.endBurst();
   photoCount++;
   lastPhotoBytes = sent;
-  Serial.print(F("[CAM] 사진 전송: ")); Serial.print(sent); Serial.println(F(" bytes"));
+  Log.print(F("[CAM] 사진 전송: ")); Log.print(sent); Log.println(F(" bytes"));
 }
 
 // 쿼리스트링에서 값 하나 읽기 ("/res?r=2" → r = 2)
@@ -536,40 +544,48 @@ void handleClient() {
 //  I2C 스캔 (배선 확인용)
 // ============================================================================
 void scanI2C() {
-  Serial.print(F("[I2C] 발견된 주소:"));
+  Log.print(F("[I2C] 발견된 주소:"));
   for (uint8_t a = 1; a < 127; a++) {
     Wire.beginTransmission(a);
-    if (Wire.endTransmission() == 0) { Serial.print(F(" 0x")); Serial.print(a, HEX); }
+    if (Wire.endTransmission() == 0) { Log.print(F(" 0x")); Log.print(a, HEX); }
   }
-  Serial.println();
-  Serial.println(F("      (0x30=카메라, 0x38=AHT20, 0x76/0x77=BMP280, 0x68=MPU6050)"));
+  Log.println();
+  Log.println(F("      (0x30=카메라, 0x38=AHT20, 0x76/0x77=BMP280, 0x68=MPU6050)"));
 }
 
 void printStatus() {
-  Serial.print(F("[TLM] alt=")); Serial.print(tlm.altitude, 2);
-  Serial.print(F("m P=")); Serial.print(tlm.pressure, 2);
-  Serial.print(F("hPa T=")); Serial.print(tlm.ahtTemp, 1);
-  Serial.print(F("C H=")); Serial.print(tlm.humidity, 0);
-  Serial.print(F("% roll=")); Serial.print(tlm.roll, 0);
-  Serial.print(F(" pitch=")); Serial.print(tlm.pitch, 0);
-  Serial.print(F(" GPS sats=")); Serial.print(gps.satellites.value());
+  Log.print(F("[TLM] alt=")); Log.print(tlm.altitude, 2);
+  Log.print(F("m P=")); Log.print(tlm.pressure, 2);
+  Log.print(F("hPa T=")); Log.print(tlm.ahtTemp, 1);
+  Log.print(F("C H=")); Log.print(tlm.humidity, 0);
+  Log.print(F("% roll=")); Log.print(tlm.roll, 0);
+  Log.print(F(" pitch=")); Log.print(tlm.pitch, 0);
+  Log.print(F(" GPS sats=")); Log.print(gps.satellites.value());
   if (gps.location.isValid()) {
-    Serial.print(F(" ")); Serial.print(gps.location.lat(), 6);
-    Serial.print(F(",")); Serial.print(gps.location.lng(), 6);
+    Log.print(F(" ")); Log.print(gps.location.lat(), 6);
+    Log.print(F(",")); Log.print(gps.location.lng(), 6);
   } else if (gps.charsProcessed() < 10) {
-    Serial.print(F(" (GPS 데이터 없음: 배선 확인)"));
+    Log.print(F(" (GPS 데이터 없음: 배선 확인)"));
   }
-  Serial.print(F(" state=")); Serial.println(STATE_NAMES[flightState]);
+  Log.print(F(" state=")); Log.println(STATE_NAMES[flightState]);
 }
 
 // ============================================================================
 //  setup / loop
 // ============================================================================
+void updateStatusLed() {
+  static bool beat = false;
+  beat = !beat;
+  bool ok[5] = {ahtOk, bmpOk, mpuOk, camOk, gps.charsProcessed() > 0};
+  statusLed.show(wifiText, ok, beat);
+}
+
 void setup() {
   Serial.begin(115200);
   uint32_t t0 = millis();
   while (!Serial && millis() - t0 < 2000) {}   // USB 없이도 부팅되도록 최대 2초만 대기
-  Serial.println(F("\n===== CanSat R4 부팅 ====="));
+  statusLed.begin();   // LED 매트릭스에 "..." 표시
+  Log.println(F("\n===== CanSat R4 부팅 ====="));
 
   Serial1.begin(GPS_BAUD);
   // 주의: UNO R4 에서 Wire.setClock() 을 호출하면 I2C 장치가 안 잡히는 경우가 있어
@@ -582,7 +598,7 @@ void setup() {
 
   // AHT20
   ahtOk = aht.begin();
-  Serial.println(ahtOk ? F("[OK] AHT20") : F("[실패] AHT20 (0x38)"));
+  Log.println(ahtOk ? F("[OK] AHT20") : F("[실패] AHT20 (0x38)"));
 
   // BMP280 (모듈마다 0x77 또는 0x76, 칩 ID 0x58=BMP280 / 0x60=BME280)
   const uint8_t addrs[2] = {0x77, 0x76};
@@ -598,40 +614,40 @@ void setup() {
                     Adafruit_BMP280::SAMPLING_X16,    // 기압
                     Adafruit_BMP280::FILTER_X4,
                     Adafruit_BMP280::STANDBY_MS_1);
-    Serial.print(F("[OK] BMP280 @0x")); Serial.println(bmpAddr, HEX);
+    Log.print(F("[OK] BMP280 @0x")); Log.println(bmpAddr, HEX);
   } else {
-    Serial.println(F("[실패] BMP280 (0x76/0x77)"));
+    Log.println(F("[실패] BMP280 (0x76/0x77)"));
   }
 
   // MPU6050
   mpuOk = mpuBegin();
   if (mpuOk) {
-    Serial.print(F("[OK] MPU6050 WHO_AM_I=0x")); Serial.println(mpuWhoAmI, HEX);
-    Serial.println(F("     자이로 보정 중... 움직이지 마세요"));
+    Log.print(F("[OK] MPU6050 WHO_AM_I=0x")); Log.println(mpuWhoAmI, HEX);
+    Log.println(F("     자이로 보정 중... 움직이지 마세요"));
     mpuCalibrateGyro();
   } else {
-    Serial.println(F("[실패] MPU6050 (0x68)"));
+    Log.println(F("[실패] MPU6050 (0x68)"));
   }
 
   // 카메라
   uint8_t camErr = cam.begin(CAM_DEFAULT_RES);
   camOk = (camErr == 0);
-  if (camOk) { Serial.print(F("[OK] ArduCAM OV2640 ")); Serial.println(ArduCamMini::resName(cam.resolution())); }
-  else if (camErr == 1) Serial.println(F("[실패] 카메라 SPI (CS=D10, D11~D13 배선 확인)"));
-  else Serial.println(F("[실패] 카메라 I2C (SDA/SCL 배선 확인)"));
+  if (camOk) { Log.print(F("[OK] ArduCAM OV2640 ")); Log.println(ArduCamMini::resName(cam.resolution())); }
+  else if (camErr == 1) Log.println(F("[실패] 카메라 SPI (CS=D10, D11~D13 배선 확인)"));
+  else Log.println(F("[실패] 카메라 I2C (SDA/SCL 배선 확인)"));
 
   // 지상 기준 기압
   delay(200);
   calibrateGround();
-  Serial.print(F("[OK] 지상 기준 기압: ")); Serial.print(groundPressure, 2); Serial.println(F(" hPa"));
+  Log.print(F("[OK] 지상 기준 기압: ")); Log.print(groundPressure, 2); Log.println(F(" hPa"));
 
   setupWifi();
   updateAht();
-  Serial.println(F("===== 준비 완료 ====="));
+  Log.println(F("===== 준비 완료 ====="));
 }
 
 void loop() {
-  static uint32_t tImu = 0, tBaro = 0, tAht = 0, tSer = 0;
+  static uint32_t tImu = 0, tBaro = 0, tAht = 0, tSer = 0, tLed = 0;
   uint32_t now = millis();
 
   serviceGps();
@@ -640,6 +656,7 @@ void loop() {
   if (now - tBaro >= BARO_PERIOD_MS) { tBaro = now; updateBaro(); }
   if (now - tAht >= AHT_PERIOD_MS)   { tAht = now;  updateAht(); }
   if (now - tSer >= SERIAL_PERIOD_MS){ tSer = now;  printStatus(); }
+  if (now - tLed >= 500)             { tLed = now;  updateStatusLed(); }
 
   handleClient();
 }

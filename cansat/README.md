@@ -9,7 +9,8 @@ cansat/
 │   ├── config.h                 Wi-Fi 이름/비밀번호, 핀, 주기 설정
 │   ├── arducam_mini.h           ArduCAM Mini 2MP 드라이버 (R4용)
 │   ├── ov2640_regs.h            카메라 레지스터 표
-│   └── dashboard.h              보드에 들어가는 웹 대시보드
+│   ├── dashboard.h              보드에 들어가는 웹 대시보드
+│   └── status_display.h         LED 매트릭스 상태 표시 / 안전한 시리얼 출력
 └── ground_station/
     ├── cansat_ground_station.py PC 지상국 프로그램 (그래프, 사진, CSV 기록)
     ├── mock_cansat.py           하드웨어 없이 시험하는 캔위성 시뮬레이터
@@ -76,6 +77,22 @@ I2C 장치 주소는 서로 겹치지 않으므로 SDA와 SCL을 모두 같은 �
 | **STA 모드** | `WIFI_MODE WIFI_MODE_STA` + `STA_SSID`, `STA_PASSWORD` | 캔위성과 PC를 같은 공유기나 휴대폰 핫스팟에 연결합니다. 접속하면 시리얼 모니터에 IP가 나옵니다. 20초 안에 접속하지 못하면 자동으로 AP 모드로 바뀝니다. |
 
 > 여러 팀이 같은 장소에서 날린다면 `AP_SSID`와 `AP_CHANNEL`을 팀마다 다르게 정하세요.
+
+## 3-1. 배터리 단독 운용 / LED 매트릭스 상태 표시
+
+PC 없이 배터리로만 켜면 시리얼 모니터를 볼 수 없으므로, 보드 가운데 **LED 매트릭스**에 상태를 표시합니다.
+
+```
+ 윗줄 글자                     맨 아랫줄 점 (켜짐 = 정상)
+ ...  부팅 / 공유기 접속 중      ● ● ● ● ●           ●
+ AP   핫스팟(CANSAT-R4) 준비     AHT BMP MPU CAM GPS  1초마다 깜빡임 = 정상 동작 중
+ STA  공유기 접속 완료
+ NO   Wi-Fi 실패
+```
+
+- 전원: USB 보조배터리(USB-C), 또는 7.4V 리튬 배터리나 AA 6개를 **VIN**에 연결합니다. 9V 네모 건전지는 Wi-Fi 전류를 감당하지 못하니 쓰지 마세요.
+- 일부 보조배터리는 사용 전류가 적으면 몇십 초 뒤 **자동으로 꺼집니다**. LED 매트릭스가 꺼지면 이 경우입니다.
+- `WIFI_MODE_STA`로 두면 공유기가 있을 때 `CANSAT-R4` 핫스팟이 생기지 않습니다. 야외에서는 `WIFI_MODE_AP`로 두세요.
 
 ## 4. 수신 프로그램 (두 가지)
 
