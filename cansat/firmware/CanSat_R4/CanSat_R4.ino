@@ -572,9 +572,11 @@ void setup() {
   Serial.println(F("\n===== CanSat R4 부팅 ====="));
 
   Serial1.begin(GPS_BAUD);
+  // 주의: UNO R4 에서 Wire.setClock() 을 호출하면 I2C 장치가 안 잡히는 경우가 있어
+  //       호출하지 않습니다 (기본값이 이미 100kHz).
   Wire.begin();
-  Wire.setClock(100000);
   SPI.begin();
+  delay(500);   // 전원 인가 직후 센서·카메라가 깨어날 시간
 
   scanI2C();
 
