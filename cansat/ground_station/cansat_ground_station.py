@@ -133,7 +133,7 @@ class GroundStation(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("CanSat 지상국 — UNO R4 WiFi")
-        self.geometry("1280x820")
+        self.geometry("1440x860")
         self.minsize(1000, 680)
 
         self.q = queue.Queue()
@@ -145,6 +145,9 @@ class GroundStation(tk.Tk):
         self.capturing = False
         self.last_auto_capture = 0.0
         self.photo_ref = None
+        self.last_img = None       # 원본 크기 사진 (PIL)
+        self.viewer = None         # 크게 보기 창
+        self._fit_job = None
         self.hist = {k: deque(maxlen=HISTORY) for k in ("t", "alt", "temp", "press", "acc", "roll", "pitch")}
         self.track = deque(maxlen=5000)
         self.t_start = None
@@ -185,7 +188,8 @@ class GroundStation(tk.Tk):
 
         body = ttk.Frame(self, padding=(8, 0, 8, 8))
         body.pack(fill="both", expand=True)
-        body.columnconfigure(1, weight=1)
+        body.columnconfigure(1, weight=3)   # 그래프
+        body.columnconfigure(2, weight=2)   # 카메라 (창을 키우면 사진도 커짐)
         body.rowconfigure(0, weight=1)
 
         # 왼쪽: 수치 패널
@@ -234,25 +238,32 @@ class GroundStation(tk.Tk):
 
         # 오른쪽: 카메라
         right = ttk.LabelFrame(body, text="카메라 (ArduCAM Mini 2MP)", padding=6)
-        right.grid(row=0, column=2, sticky="ns", padx=(8, 0))
-        self.img_label = tk.Label(right, text="사진 없음", bg="black", fg="white", width=40, height=15)
-        self.img_label.pack(fill="x")
+        right.grid(row=0, column=2, sticky="nsew", padx=(8, 0))
+        # 조작 버튼은 아래쪽에 고정하고, 남는 공간을 모두 사진이 차지합니다.
+        self.cam_var = tk.StringVar(value="")
+        ttk.Label(right, textvariable=self.cam_var, wraplength=460).pack(side="bottom", anchor="w", pady=6)
+        row2 = ttk.Frame(right)
+        row2.pack(side="bottom", fill="x")
         row = ttk.Frame(right)
-        row.pack(fill="x", pady=6)
+        row.pack(side="bottom", fill="x", pady=6)
+        self.img_frame = tk.Frame(right, bg="black", width=480, height=360)
+        self.img_frame.pack(side="top", fill="both", expand=True)
+        self.img_frame.pack_propagate(False)
+        self.img_label = tk.Label(self.img_frame, text="사진 없음\n(더블클릭: 크게 보기)", bg="black", fg="white")
+        self.img_label.pack(fill="both", expand=True)
+        self.img_frame.bind("<Configure>", lambda e: self._schedule_fit())
+        self.img_label.bind("<Double-Button-1>", lambda e: self._open_viewer())
         ttk.Button(row, text="📷 촬영", command=self._capture).pack(side="left")
         self.res_var = tk.StringVar(value="320x240")
         res_box = ttk.Combobox(row, textvariable=self.res_var, width=9, state="readonly",
                                values=["160x120", "320x240", "640x480", "800x600"])
         res_box.pack(side="left", padx=4)
         res_box.bind("<<ComboboxSelected>>", self._set_res)
-        row2 = ttk.Frame(right)
-        row2.pack(fill="x")
+        ttk.Button(row, text="⛶ 크게 보기", command=self._open_viewer).pack(side="left")
         ttk.Label(row2, text="자동 촬영").pack(side="left")
         self.auto_var = tk.StringVar(value="끔")
         ttk.Combobox(row2, textvariable=self.auto_var, width=8, state="readonly",
                      values=["끔", "5초", "10초", "30초", "60초"]).pack(side="left", padx=4)
-        self.cam_var = tk.StringVar(value="")
-        ttk.Label(right, textvariable=self.cam_var, wraplength=300).pack(anchor="w", pady=6)
 
         # 하단 메시지
         self.msg_var = tk.StringVar(value="PC를 캔위성 Wi-Fi(CANSAT-R4)에 연결한 뒤 [연결]을 누르세요.")
@@ -406,11 +417,63 @@ class GroundStation(tk.Tk):
             return
         try:
             img = Image.open(io.BytesIO(data))
-            img.thumbnail((320, 240))
-            self.photo_ref = ImageTk.PhotoImage(img)
-            self.img_label.config(image=self.photo_ref, text="", width=img.width, height=img.height)
+            img.load()
+            self.last_img = img
+            self._fit_image()
+            self._update_viewer()
         except Exception as e:  # 손상된 JPEG
             self.cam_var.set(f"사진 디코딩 실패: {e}")
+
+    # ------------------------------------------------------------ 사진 표시
+    @staticmethod
+    def _scaled(img, box_w, box_h):
+        """비율을 유지하면서 box 안에 꽉 차게 확대/축소."""
+        box_w, box_h = box_w - 4, box_h - 4   # 테두리 여유 (창이 계속 커지는 것 방지)
+        if box_w < 20 or box_h < 20:
+            return None
+        scale = min(box_w / img.width, box_h / img.height)
+        size = (max(1, int(img.width * scale)), max(1, int(img.height * scale)))
+        return ImageTk.PhotoImage(img.resize(size, Image.LANCZOS))
+
+    def _schedule_fit(self):
+        # 창 크기를 바꾸는 동안 매번 다시 그리지 않도록 잠깐 모아서 처리
+        if self._fit_job:
+            self.after_cancel(self._fit_job)
+        self._fit_job = self.after(80, self._fit_image)
+
+    def _fit_image(self):
+        self._fit_job = None
+        if self.last_img is None:
+            return
+        photo = self._scaled(self.last_img, self.img_frame.winfo_width(), self.img_frame.winfo_height())
+        if photo:
+            self.photo_ref = photo
+            self.img_label.config(image=photo, text="")
+
+    def _open_viewer(self):
+        """사진을 별도 창으로 크게 보기 (창 크기에 맞춰 확대, 새 사진이 오면 자동 갱신)."""
+        if self.viewer is not None and self.viewer.winfo_exists():
+            self.viewer.lift()
+            return
+        v = tk.Toplevel(self)
+        v.title("CanSat 카메라")
+        v.configure(bg="black")
+        v.geometry("960x720")
+        lbl = tk.Label(v, bg="black", fg="white", text="사진 없음")
+        lbl.pack(fill="both", expand=True)
+        v.bind("<Configure>", lambda e: self._update_viewer())
+        v.bind("<Escape>", lambda e: v.destroy())
+        v.bind("<F11>", lambda e: v.attributes("-fullscreen", not v.attributes("-fullscreen")))
+        self.viewer, self.viewer_label = v, lbl
+        self.after(100, self._update_viewer)
+
+    def _update_viewer(self):
+        if self.viewer is None or not self.viewer.winfo_exists() or self.last_img is None:
+            return
+        photo = self._scaled(self.last_img, self.viewer.winfo_width(), self.viewer.winfo_height())
+        if photo:
+            self.viewer_photo = photo
+            self.viewer_label.config(image=photo, text="")
 
     # --------------------------------------------------------- 주기 작업
     def _tick(self):

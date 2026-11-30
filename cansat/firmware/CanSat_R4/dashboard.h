@@ -26,7 +26,9 @@ canvas{width:100%;display:block}
 button,select{background:#24303c;color:var(--tx);border:1px solid var(--line);border-radius:7px;padding:7px 11px;font:inherit;cursor:pointer}
 button:hover{border-color:var(--acc)}
 .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
-#img{width:100%;min-height:120px;background:#000;border-radius:6px;display:block;object-fit:contain}
+#img{width:100%;height:min(70vh,720px);background:#000;border-radius:6px;display:block;object-fit:contain;cursor:zoom-in}
+#img:fullscreen{height:100vh;border-radius:0;cursor:zoom-out}
+#img.max{position:fixed;inset:0;width:100vw;height:100vh;z-index:9;border-radius:0;cursor:zoom-out}
 a{color:var(--acc)}
 .wide{grid-column:1/-1}
 </style></head><body>
@@ -78,11 +80,8 @@ a{color:var(--acc)}
 <div class="row"><a id="map" href="#" target="_blank">지도에서 보기 (인터넷 필요)</a></div>
 </section>
 
-<section class="card wide"><h2>그래프 — 고도(파랑) · 온도(주황) · 가속도(초록)</h2>
-<canvas id="chart" height="200"></canvas></section>
-
-<section class="card"><h2>카메라 (ArduCAM Mini 2MP)</h2>
-<img id="img" alt="사진 없음">
+<section class="card wide"><h2>카메라 (ArduCAM Mini 2MP) — 사진을 누르면 전체 화면</h2>
+<img id="img" alt="사진 없음" onclick="zoom()">
 <div class="row">
 <button onclick="capture()">📷 촬영</button>
 <select id="res" onchange="setRes()"><option value="0">160x120</option><option value="1" selected>320x240</option><option value="2">640x480</option><option value="3">800x600</option></select>
@@ -91,6 +90,11 @@ a{color:var(--acc)}
 </div>
 <div class="k" id="camst" style="margin-top:6px">--</div>
 </section>
+
+<section class="card wide"><h2>그래프 — 고도(파랑) · 온도(주황) · 가속도(초록)</h2>
+<canvas id="chart" height="200"></canvas></section>
+
+
 
 <section class="card"><h2>기록</h2>
 <div class="k">브라우저에 받은 텔레메트리를 CSV로 저장합니다.</div>
@@ -165,6 +169,13 @@ async function capture(){
   if(old.startsWith('blob:'))setTimeout(()=>URL.revokeObjectURL(old),60000);
  }catch(e){$('camst').textContent='촬영 실패'}
  camBusy=false;lastCap=Date.now();
+}
+function zoom(){
+ const i=$('img');
+ if(document.fullscreenElement){document.exitFullscreen();return}
+ if(i.classList.contains('max')){i.classList.remove('max');return}
+ if(i.requestFullscreen)i.requestFullscreen().catch(()=>i.classList.add('max'));
+ else i.classList.add('max');   // 아이폰 등 전체화면 API 미지원
 }
 async function setRes(){try{await fetch('/res?r='+$('res').value)}catch(e){}}
 async function zero(){if(confirm('현재 기압을 고도 0m 기준으로 설정할까요?'))try{await fetch('/zero')}catch(e){}}
