@@ -15,6 +15,8 @@ cansat/
 └── ground_station/
     ├── cansat_ground_station.py PC 지상국 프로그램 (그래프, 사진, CSV 기록)
     ├── mock_cansat.py           하드웨어 없이 시험하는 캔위성 시뮬레이터
+    ├── build_windows.bat        Windows exe 만들기 (더블클릭)
+    ├── icon.ico                 프로그램 아이콘
     └── requirements.txt
 ```
 
@@ -131,6 +133,24 @@ python cansat_ground_station.py
 
 PC를 캔위성 Wi-Fi에 연결한 뒤 주소 `192.168.4.1`로 **[연결]**을 누릅니다.
 기록은 `ground_station/logs/날짜_시간/` 폴더에 저장됩니다. 이 폴더에는 `telemetry.csv`와 `images/*.jpg`가 들어 있습니다.
+
+### C. PC에 설치하기 (Windows exe)
+Python이 없는 PC에서도 실행되는 **`CanSatGroundStation.exe`** 하나로 만들 수 있습니다. 두 가지 방법이 있습니다.
+
+**방법 1 — GitHub에서 완성된 exe 받기**
+1. GitHub 저장소 → **Actions** 탭 → **CanSat ground station (Windows exe)** → 가장 최근 실행(초록색 체크)을 클릭합니다.
+2. 아래쪽 **Artifacts**에서 `CanSatGroundStation-windows`를 내려받아 압축을 풉니다.
+
+**방법 2 — 내 PC에서 직접 만들기**
+1. [python.org](https://www.python.org/downloads/)에서 Python을 설치합니다. 설치 화면에서 **"Add python.exe to PATH"**를 꼭 체크하세요.
+2. `ground_station` 폴더의 **`build_windows.bat`**을 더블클릭합니다.
+3. 1~3분 뒤 `dist\CanSatGroundStation.exe`가 만들어집니다.
+
+exe 사용 시 참고:
+- exe를 원하는 곳(바탕화면 등)에 복사해서 더블클릭하면 실행됩니다. 따로 설치할 필요는 없습니다.
+- 기록(CSV, 사진)은 **문서\CanSat_logs** 폴더에 저장됩니다.
+- 처음 실행하면 Windows 보안 경고("PC 보호")가 나올 수 있습니다. **추가 정보 → 실행**을 누르세요. 서명되지 않은 프로그램이라 나오는 경고입니다.
+- 처음 실행할 때 Windows 방화벽 창이 뜨면 **허용**을 누르세요.
 
 ### 하드웨어 없이 시험하기
 ```bash

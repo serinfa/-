@@ -4,3 +4,6 @@ __pycache__/
 # CanSat ground station
 cansat/ground_station/logs/
 __pycache__/
+build/
+dist/
+*.spec

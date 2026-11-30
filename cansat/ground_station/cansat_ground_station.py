@@ -19,6 +19,7 @@ import io
 import json
 import os
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
@@ -53,7 +54,11 @@ AUTO_ALLOWED = {
     "640x480": ["끔", "5초", "10초", "30초", "60초"],
     "800x600": ["끔", "10초", "30초", "60초"],
 }  # 그래프에 보관할 점 개수
-LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+if getattr(sys, "frozen", False):
+    # exe 로 실행할 때: 문서 폴더에 저장 (exe 내부 임시 폴더는 종료 시 지워짐)
+    LOG_DIR = os.path.join(os.path.expanduser("~"), "Documents", "CanSat_logs")
+else:
+    LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
 
 CSV_FIELDS = [
     "pc_time", "pkt", "ms", "state",
@@ -142,6 +147,11 @@ class GroundStation(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("CanSat 지상국 — UNO R4 WiFi")
+        try:  # 창 아이콘 (exe 안에 포함된 경우 _MEIPASS 에서 찾음)
+            base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+            self.iconbitmap(os.path.join(base, "icon.ico"))
+        except Exception:
+            pass
         self.geometry("1440x860")
         self.minsize(1000, 680)
 
