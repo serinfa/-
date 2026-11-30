@@ -90,6 +90,7 @@ a{color:var(--acc)}
 <a id="save" download="cansat.jpg" href="#">저장</a>
 </div>
 <div class="k" id="camst" style="margin-top:6px">--</div>
+<div class="k" id="limit" style="margin-top:4px;color:var(--warn)"></div>
 </section>
 
 <section class="card wide"><h2>그래프 — 고도(파랑) · 온도(주황) · 가속도(초록)</h2>
@@ -137,6 +138,7 @@ function show(d){
  $('gspd').textContent=f(d.gspd,1,' km/h');$('utc').textContent=d.utc;
  if(d.fix)$('map').href='https://maps.google.com/?q='+d.lat+','+d.lon;
  $('camst').textContent='해상도 '+d.cam_res+' · 촬영 '+d.photos+'장 · 마지막 '+(d.photo_bytes/1024).toFixed(1)+' KB';
+ if(!resSynced&&RES_NAME.indexOf(d.cam_res)>=0){resSynced=true;$('res').value=RES_NAME.indexOf(d.cam_res);applyLimits()}
  hist.push([d.alt,d.temp,d.acc]);if(hist.length>N)hist.shift();
  rows.push([new Date().toISOString(),d.pkt,d.ms,d.state,d.alt,d.vs,d.press,d.temp,d.hum,d.btemp,d.ax,d.ay,d.az,d.gx,d.gy,d.gz,d.roll,d.pitch,d.fix,d.lat,d.lon,d.galt,d.sats,d.gspd]);
  $('logn').textContent=rows.length+' 행';
@@ -178,7 +180,25 @@ function zoom(){
  if(i.requestFullscreen)i.requestFullscreen().catch(()=>i.classList.add('max'));
  else i.classList.add('max');   // 아이폰 등 전체화면 API 미지원
 }
-async function setRes(){try{await fetch('/res?r='+$('res').value)}catch(e){}}
+// 해상도별 자동촬영 제한: 전송 시간보다 짧은 간격은 선택 불가
+const RES_MIN=[1,2,5,10],RES_CONT=[true,true,false,false],RES_NAME=['160x120','320x240','640x480','800x600'];
+let resSynced=false;
+function applyLimits(){
+ const r=+$('res').value,a=$('auto');
+ for(const o of a.options){
+  const v=+o.value;
+  o.disabled=v==0?false:(v<0.5?!RES_CONT[r]:v<RES_MIN[r]);
+  if(!o.dataset.t)o.dataset.t=o.textContent;
+  o.textContent=o.dataset.t+(o.disabled?' (불가)':'');
+ }
+ let msg='이 해상도에서 자동촬영은 '+(RES_CONT[r]?'연속, ':'')+RES_MIN[r]+'초 이상만 가능';
+ if(a.selectedOptions[0].disabled){
+  a.value=String(RES_MIN[r]);
+  msg+=' → '+RES_MIN[r]+'초로 변경했습니다';
+ }
+ $('limit').textContent=msg;
+}
+async function setRes(){applyLimits();try{await fetch('/res?r='+$('res').value)}catch(e){}}
 async function zero(){if(confirm('현재 기압을 고도 0m 기준으로 설정할까요?'))try{await fetch('/zero')}catch(e){}}
 function dlcsv(){
  const h='time,pkt,ms,state,alt,vs,press,temp,hum,btemp,ax,ay,az,gx,gy,gz,roll,pitch,fix,lat,lon,galt,sats,gspd\n';
@@ -189,5 +209,6 @@ setInterval(()=>{
  const ok=Date.now()-last<3000;$('conn').textContent=ok?'연결됨':'연결 끊김';$('conn').className='pill '+(ok?'ok':'bad');
  const a=+$('auto').value;if(a&&!camBusy&&Date.now()-lastCap>a*1000)capture();
 },500);
+applyLimits();
 poll();
 </script></body></html>)rawliteral";

@@ -43,7 +43,16 @@ except ImportError:
     Figure = None
 
 DEFAULT_HOST = "192.168.4.1"
-HISTORY = 600  # 그래프에 보관할 점 개수
+HISTORY = 600
+RES_NAMES = ["160x120", "320x240", "640x480", "800x600"]
+# 해상도별로 선택할 수 있는 자동촬영 간격 (전송 시간보다 짧은 간격은 제외)
+AUTO_ALL = ["끔", "연속", "1초", "2초", "3초", "5초", "10초", "30초", "60초"]
+AUTO_ALLOWED = {
+    "160x120": AUTO_ALL,
+    "320x240": ["끔", "연속", "2초", "3초", "5초", "10초", "30초", "60초"],
+    "640x480": ["끔", "5초", "10초", "30초", "60초"],
+    "800x600": ["끔", "10초", "30초", "60초"],
+}  # 그래프에 보관할 점 개수
 LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
 
 CSV_FIELDS = [
@@ -256,14 +265,19 @@ class GroundStation(tk.Tk):
         ttk.Button(row, text="📷 촬영", command=self._capture).pack(side="left")
         self.res_var = tk.StringVar(value="320x240")
         res_box = ttk.Combobox(row, textvariable=self.res_var, width=9, state="readonly",
-                               values=["160x120", "320x240", "640x480", "800x600"])
+                               values=RES_NAMES)
         res_box.pack(side="left", padx=4)
         res_box.bind("<<ComboboxSelected>>", self._set_res)
         ttk.Button(row, text="⛶ 크게 보기", command=self._open_viewer).pack(side="left")
         ttk.Label(row2, text="자동 촬영").pack(side="left")
         self.auto_var = tk.StringVar(value="끔")
-        ttk.Combobox(row2, textvariable=self.auto_var, width=8, state="readonly",
-                     values=["끔", "연속", "1초", "2초", "3초", "5초", "10초", "30초", "60초"]).pack(side="left", padx=4)
+        self.auto_box = ttk.Combobox(row2, textvariable=self.auto_var, width=8, state="readonly",
+                                     values=AUTO_ALLOWED["320x240"])
+        self.auto_box.pack(side="left", padx=4)
+        self.limit_var = tk.StringVar(value="")
+        ttk.Label(row2, textvariable=self.limit_var, foreground="#b36b00").pack(side="left", padx=4)
+        self.res_synced = False
+        self._apply_limits()
 
         # 하단 메시지
         self.msg_var = tk.StringVar(value="PC를 캔위성 Wi-Fi(CANSAT-R4)에 연결한 뒤 [연결]을 누르세요.")
@@ -320,8 +334,20 @@ class GroundStation(tk.Tk):
             self.link.host = self.host_var.get().strip()
             self.link.command_async("/zero")
 
+    def _apply_limits(self):
+        """선택한 해상도에서 불가능한 자동촬영 간격을 목록에서 빼고, 필요하면 바꿈."""
+        allowed = AUTO_ALLOWED[self.res_var.get()]
+        self.auto_box.config(values=allowed)
+        shortest = next(x for x in allowed if x.endswith("초"))   # 가장 짧은 초 단위 간격
+        msg = ("연속 또는 " if "연속" in allowed else "") + f"{shortest} 이상"
+        if self.auto_var.get() not in allowed:
+            self.auto_var.set(shortest)
+            msg += f" → {shortest}(으)로 변경"
+        self.limit_var.set(msg)
+
     def _set_res(self, _evt=None):
-        idx = ["160x120", "320x240", "640x480", "800x600"].index(self.res_var.get())
+        self._apply_limits()
+        idx = RES_NAMES.index(self.res_var.get())
         self.link.host = self.host_var.get().strip()
         self.link.command_async(f"/res?r={idx}")
 
@@ -387,6 +413,10 @@ class GroundStation(tk.Tk):
                if not d.get(k)]
         v["sensors"].set("모두 정상" if not bad else "이상: " + ",".join(bad))
         v["rssi"].set("AP 모드" if not d.get("rssi") else f"{d['rssi']} dBm")
+        if not self.res_synced and d.get("cam_res") in RES_NAMES:
+            self.res_synced = True          # 보드의 실제 해상도로 맞춤
+            self.res_var.set(d["cam_res"])
+            self._apply_limits()
 
         if self.csv_writer:
             row = dict(d)
