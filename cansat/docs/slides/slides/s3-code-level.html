@@ -1,0 +1,14 @@
+<section id="s3-code-level">
+<p class="eyebrow">코드 살펴보기 · 미션 4 · L05_Gyro_Level</p>
+<h2>중력 방향으로 기울기를 알고, LED 칸으로 바꿔요</h2>
+<div class="split">
+<p class="code code-lg"><span style="color:#B4530B">// ① 가속도 읽기 (1g = 16384)</span><br>float ax = read16() / 16384.0;<br>float ay = read16() / 16384.0;<br>float az = read16() / 16384.0;<br><br><span style="color:#B4530B">// ② 기울어진 각도</span><br>float roll = atan2(ay, az) * 180.0 / PI;<br><br><span style="color:#B4530B">// ③ 각도 → LED 칸 번호</span><br>int x = map(roll, -45, 45, 0, 10);<br><br><span style="color:#B4530B">// ④ 그 칸에 점 찍기</span><br>frame[y][x] = 1;<br>matrix.renderBitmap(frame, 8, 12);</p>
+<div class="explain">
+<div class="explain-item rise" style="--i:1"><p class="explain-num">①</p><div><h3>중력 재기</h3><p>가만히 있어도 센서는 아래로 1g의 중력을 느껴요.</p></div></div>
+<div class="explain-item rise" style="--i:2"><p class="explain-num">②</p><div><h3>각도 계산</h3><p>중력이 어느 쪽으로 기울었는지 보고 각도(°)를 구해요.</p></div></div>
+<div class="explain-item rise" style="--i:3"><p class="explain-num">③</p><div><h3>map으로 바꾸기</h3><p>-45°~45°를 LED 칸 0~10번으로 바꿔요.</p></div></div>
+<div class="explain-item rise" style="--i:4"><p class="explain-num">④</p><div><h3>점 그리기</h3><p>그 칸을 1로 켜면 점이 기울어진 쪽으로 굴러가요.</p></div></div>
+</div>
+</div>
+<aside>화면의 코드는 핵심만 줄인 모습입니다. 실제 예제는 pitch(앞뒤 기울기)도 같은 방법으로 y칸을 정하고, 2×2 크기의 점을 그립니다. 점이 반대로 움직이면 x = 10 - x 로 바꾸는 것이 도전 과제입니다.</aside>
+</section>

@@ -1,0 +1,13 @@
+<section id="s3-code-alt">
+<p class="eyebrow">코드 살펴보기 · 미션 3 · L04_Pressure_Altitude</p>
+<h2>출발점의 기압과 비교해서 높이를 계산해요</h2>
+<div class="split">
+<p class="code code-lg"><span style="color:#B4530B">// ① setup: 출발점 기압 20번 재서 평균</span><br>float sum = 0;<br>for (int i = 0; i &lt; 20; i++) {<br>&#160;&#160;sum = sum + bmp.readPressure() / 100.0;<br>&#160;&#160;delay(50);<br>}<br>groundPressure = sum / 20;<br><br><span style="color:#B4530B">// ② loop: 지금 기압</span><br>float pressure = bmp.readPressure() / 100.0;<br><br><span style="color:#B4530B">// ③ 기압 → 높이 공식</span><br>float altitude = 44330.0 *<br>&#160;&#160;(1.0 - pow(pressure / groundPressure, 0.1903));</p>
+<div class="explain">
+<div class="explain-item rise" style="--i:1"><p class="explain-num">①</p><div><h3>출발점 = 0m</h3><p>처음 켠 곳의 기압을 기억해요. 20번 재서 평균을 내면 오차가 줄어요.</p></div></div>
+<div class="explain-item rise" style="--i:2"><p class="explain-num">②</p><div><h3>지금 기압 재기</h3><p>센서는 Pa 단위로 알려 줘서 100으로 나누면 hPa가 돼요.</p></div></div>
+<div class="explain-item rise" style="--i:3"><p class="explain-num">③</p><div><h3>높이 계산</h3><p>기압이 출발점보다 낮을수록 높이가 커져요. 땅 근처에서는 약 8.5m 오르면 1hPa 낮아져요.</p></div></div>
+</div>
+</div>
+<aside>공식을 외울 필요는 없고, "출발점과 지금의 기압 차이로 높이를 안다"는 원리만 이해하면 됩니다. 캔위성을 운동장에 가져가면 기준이 달라지므로 "고도 0m 설정"을 다시 누르는 이유와 연결해 설명합니다.</aside>
+</section>

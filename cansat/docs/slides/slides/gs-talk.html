@@ -1,0 +1,15 @@
+<section id="gs-talk">
+<p class="eyebrow">지상국</p>
+<h2>지상국이 물어보면 캔위성이 대답해요</h2>
+<div class="row" style="align-items:center; gap:40px; flex:1">
+<div class="card rise" style="--i:1; flex:0 0 420px"><h3>🛰 캔위성</h3><p class="body">1초마다 측정하고 기록을 저장해 둬요. 누가 물어보면 바로 대답해요.</p></div>
+<div style="display:flex; flex-direction:column; gap:24px; flex:1">
+<div class="rise" style="--i:2"><p class="tag" style="font-size:24px; font-weight:700; color:#B4530B">0.5초마다</p><h3>“지금 값 알려 줘”</h3><p>→ 온도, 고도, 기울기, GPS를 숫자로 대답</p></div>
+<div class="rise" style="--i:3"><p class="tag" style="font-size:24px; font-weight:700; color:#B4530B">2초마다</p><h3>“내가 놓친 기록 줘”</h3><p>→ 저장해 둔 기록을 번호 순서대로 보내 줌</p></div>
+<div class="rise" style="--i:4"><p class="tag" style="font-size:24px; font-weight:700; color:#B4530B">버튼을 누를 때</p><h3>“사진 찍어 줘” · “여기를 0m로”</h3><p>→ 사진을 찍어 보내거나 기준을 다시 잡음</p></div>
+</div>
+<div class="card rise" style="--i:5; flex:0 0 360px"><h3>💻 지상국</h3><p class="body">물어볼 때만 데이터가 와요. 신호가 끊기면 물어볼 수 없어서 잠시 멈춰요.</p></div>
+</div>
+<p>그래서 신호가 끊겨도 캔위성은 기록을 계속 저장하고, 다시 연결되면 지상국이 “놓친 기록”을 받아 와요.</p>
+<aside>웹 서버의 요청과 응답을 아이들 말로 바꾼 슬라이드입니다. 실제 주소는 순서대로 /data, /log, /capture와 /zero입니다. 이 개념을 이해하면 다음 슬라이드의 "저장 후 전송"이 자연스럽게 이어집니다. 활동지 7차시를 했다면, 브라우저가 주소를 요청하고 보드가 응답하는 웹 서버 원리와 같다고 연결해 줍니다.</aside>
+</section>

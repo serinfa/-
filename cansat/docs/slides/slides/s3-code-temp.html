@@ -1,0 +1,14 @@
+<section id="s3-code-temp">
+<p class="eyebrow">코드 살펴보기 · 미션 2 · L03_Temp_Humidity</p>
+<h2>라이브러리가 센서 읽는 일을 대신해 줘요</h2>
+<div class="split">
+<p class="code code-lg">#include &lt;Adafruit_AHTX0.h&gt;   <span style="color:#B4530B">// ①</span><br>Adafruit_AHTX0 aht;<br><br>void setup() {<br>&#160;&#160;Serial.begin(115200);<br>&#160;&#160;aht.begin();                <span style="color:#B4530B">// ②</span><br>}<br><br>void loop() {<br>&#160;&#160;sensors_event_t humidity, temp;<br>&#160;&#160;aht.getEvent(&amp;humidity, &amp;temp);   <span style="color:#B4530B">// ③</span><br>&#160;&#160;Serial.print("온도:");       <span style="color:#B4530B">// ④</span><br>&#160;&#160;Serial.println(temp.temperature);<br>&#160;&#160;delay(500);<br>}</p>
+<div class="explain">
+<div class="explain-item rise" style="--i:1"><p class="explain-num">①</p><div><h3>라이브러리 가져오기</h3><p>다른 사람이 만든 센서용 도구 상자를 가져와요.</p></div></div>
+<div class="explain-item rise" style="--i:2"><p class="explain-num">②</p><div><h3>센서 깨우기</h3><p>처음에 한 번, 센서가 연결됐는지 확인하고 준비해요.</p></div></div>
+<div class="explain-item rise" style="--i:3"><p class="explain-num">③</p><div><h3>값 읽기</h3><p>온도와 습도를 한꺼번에 읽어 와요.</p></div></div>
+<div class="explain-item rise" style="--i:4"><p class="explain-num">④</p><div><h3>그래프로 보내기</h3><p>“이름:값” 모양으로 보내면 시리얼 플로터가 그래프를 그려요.</p></div></div>
+</div>
+</div>
+<aside>실제 예제는 습도도 함께 출력합니다. 화면의 코드는 핵심만 줄인 모습입니다. 라이브러리가 설치되어 있지 않으면 "No such file" 오류가 나니 라이브러리 매니저에서 Adafruit AHTX0을 설치합니다.</aside>
+</section>

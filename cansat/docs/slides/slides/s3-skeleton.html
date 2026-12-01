@@ -1,0 +1,10 @@
+<section id="s3-skeleton">
+<p class="eyebrow">③ 아두이노 코딩</p>
+<h2>아두이노 코드는 두 부분으로 되어 있어요</h2>
+<div class="grid2">
+<div class="card rise" style="--i:1"><p class="tag">처음에 딱 한 번</p><h3>setup()</h3><p class="body">센서와 Wi-Fi를 준비해요.</p><p class="code">void setup() {<br>  matrix.begin();<br>}</p></div>
+<div class="card rise" style="--i:2"><p class="tag">끝없이 반복</p><h3>loop()</h3><p class="body">측정하고, 보여 주고, 기다리기를 계속해요.</p><p class="code">void loop() {<br>  matrix.renderBitmap(heart, 8, 12);<br>  delay(1000);<br>}</p></div>
+</div>
+<p><b>delay(1000)</b>은 1000밀리초, 즉 1초 동안 기다리라는 뜻이에요. 숫자를 바꾸면 빠르기가 바뀌어요.</p>
+<aside>L01_LED_Hello를 열고 화면에 같이 띄웁니다. 업로드 버튼(오른쪽 화살표)을 누르고 LED에 하트와 로켓이 번갈아 나오는지 확인합니다. delay 숫자를 바꿔 보게 하면 setup과 loop의 차이를 쉽게 느낍니다.</aside>
+</section>

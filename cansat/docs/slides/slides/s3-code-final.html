@@ -1,0 +1,14 @@
+<section id="s3-code-final">
+<p class="eyebrow">코드 살펴보기 · 완성 캔위성 · CanSat_R4</p>
+<h2>완성 코드는 여러 일을 번갈아 조금씩 해요</h2>
+<div class="split">
+<p class="code code-lg"><span style="color:#B4530B">// 간단히 줄인 모습</span><br>void setup() {<br>&#160;&#160;센서 확인;              <span style="color:#B4530B">// ①</span><br>&#160;&#160;출발점 기압 기억;<br>&#160;&#160;Wi-Fi 켜기 (CANSAT-번호);<br>}<br><br>void loop() {<br>&#160;&#160;0.02초마다 → 기울기 재기;  <span style="color:#B4530B">// ②</span><br>&#160;&#160;0.1초마다  → 기압·높이 재기;<br>&#160;&#160;2초마다    → 온도·습도 재기;<br>&#160;&#160;1초마다    → 기록 저장;     <span style="color:#B4530B">// ③</span><br>&#160;&#160;지상국이 부르면 → 대답하기;  <span style="color:#B4530B">// ④</span><br>}</p>
+<div class="explain">
+<div class="explain-item rise" style="--i:1"><p class="explain-num">①</p><div><h3>준비</h3><p>센서 5개를 확인하고, 보드마다 다른 Wi-Fi 이름을 만들어요.</p></div></div>
+<div class="explain-item rise" style="--i:2"><p class="explain-num">②</p><div><h3>시간표대로 측정</h3><p>delay로 멈추지 않고, 시간이 됐는지 확인해서 여러 일을 번갈아 해요.</p></div></div>
+<div class="explain-item rise" style="--i:3"><p class="explain-num">③</p><div><h3>저장 후 전송</h3><p>1초마다 메모리에 기록을 남겨서, 신호가 끊겨도 나중에 보내 줘요.</p></div></div>
+<div class="explain-item rise" style="--i:4"><p class="explain-num">④</p><div><h3>지상국에 대답</h3><p>노트북이 “값 줘”, “사진 찍어” 하면 바로 보내 줘요.</p></div></div>
+</div>
+</div>
+<aside>완성 코드는 학생이 고치지 않고 올리기만 합니다. 핵심은 delay 대신 millis()로 시간을 확인해 여러 일을 번갈아 처리한다는 점입니다. 실제 코드의 loop()는 if (now - tImu &gt;= IMU_PERIOD_MS) 같은 줄로 되어 있습니다. 관심 있는 학생에게는 CanSat_R4.ino의 loop() 부분을 보여 줍니다.</aside>
+</section>

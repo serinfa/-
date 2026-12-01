@@ -1,0 +1,13 @@
+<section id="s3-code-led">
+<p class="eyebrow">코드 살펴보기 · 미션 1 · L01_LED_Hello</p>
+<h2>0과 1로 된 표가 LED 그림이 돼요</h2>
+<div class="split">
+<p class="code code-lg">uint8_t heart[8][12] = {   <span style="color:#B4530B">// ①</span><br>&#160;&#160;{0,0,0,0,0,0,0,0,0,0,0,0},<br>&#160;&#160;{0,0,1,1,0,0,0,1,1,0,0,0},<br>&#160;&#160;{0,1,1,1,1,0,1,1,1,1,0,0},<br>&#160;&#160;… (8줄)<br>};<br><br>void loop() {<br>&#160;&#160;matrix.renderBitmap(heart, 8, 12);   <span style="color:#B4530B">// ②</span><br>&#160;&#160;delay(1000);                         <span style="color:#B4530B">// ③</span><br>&#160;&#160;matrix.renderBitmap(rocket, 8, 12);<br>&#160;&#160;delay(1000);<br>}</p>
+<div class="explain">
+<div class="explain-item rise" style="--i:1"><p class="explain-num">①</p><div><h3>그림 표 만들기</h3><p>세로 8줄 × 가로 12칸. 1은 켜짐, 0은 꺼짐이에요.</p></div></div>
+<div class="explain-item rise" style="--i:2"><p class="explain-num">②</p><div><h3>LED에 그리기</h3><p>renderBitmap이 표를 LED 매트릭스에 그대로 그려요.</p></div></div>
+<div class="explain-item rise" style="--i:3"><p class="explain-num">③</p><div><h3>잠깐 기다리기</h3><p>1초 쉬고 다음 그림으로. loop라서 하트와 로켓이 계속 번갈아 나와요.</p></div></div>
+</div>
+</div>
+<aside>활동지의 모눈칸에 그린 그림을 0과 1로 옮기는 방법을 보여 줍니다. 한 줄에 숫자가 꼭 12개여야 하고, 쉼표를 빠뜨리면 오류가 난다고 알려 줍니다.</aside>
+</section>

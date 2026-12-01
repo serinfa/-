@@ -1,0 +1,14 @@
+<section id="s2-wiring">
+<p class="eyebrow">② 캔위성 구성과 조립</p>
+<h2>쉴드의 세 곳에 꽂으면 연결 끝!</h2>
+<div class="row" style="gap:48px; align-items:flex-start">
+<div class="ph" style="width:780px; height:500px"><p class="ph-tag">사진</p><p>쉴드를 위에서 찍은 사진<br>IIC · SPI · D0 자리에 동그라미와 번호</p></div>
+<div style="display:flex; flex-direction:column; gap:28px; flex:1">
+<div class="rise" style="--i:1"><p class="tag" style="font-size:24px; font-weight:700; color:#B4530B">① IIC 단자</p><h3>온습도·기압, 자이로, 카메라</h3><p>VCC→V(빨강) · GND→G(검정) · SDA→SDA · SCL→SCL</p></div>
+<div class="rise" style="--i:2"><p class="tag" style="font-size:24px; font-weight:700; color:#B4530B">② SPI 단자</p><h3>카메라</h3><p>CS→SS(D10) · MOSI · MISO · SCK</p></div>
+<div class="rise" style="--i:3"><p class="tag" style="font-size:24px; font-weight:700; color:#B4530B">③ D0 (RX)</p><h3>GPS</h3><p>GPS의 TX→D0 · VCC→5V · GND→G</p></div>
+</div>
+</div>
+<p class="warn">주의! SDA와 SCL이 바뀌면 안 돼요 · GPS는 TX끼리 연결하면 안 돼요 · 옆면의 흰색 Qwiic 단자는 쓰지 않아요</p>
+<aside>쉴드 사진이나 실물을 보여 주며 세 위치를 짚어 줍니다. 카메라는 IIC와 SPI 두 곳 모두 연결해야 합니다. 짝끼리 활동지 ② 표로 서로 확인하게 합니다. 가장 흔한 실수는 SDA/SCL 뒤바뀜과 Qwiic 단자에 꽂는 것입니다. 사진 자리: 쉴드 위에서 찍은 사진에 세 위치를 표시해 넣으세요.</aside>
+</section>
