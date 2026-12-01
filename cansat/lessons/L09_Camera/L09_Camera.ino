@@ -4,12 +4,14 @@
 //  배울 것
 //    - 카메라는 I2C 로 "설정"하고, SPI 로 "사진 데이터"를 받는다 (통신 2가지를 함께 사용)
 //    - 사진은 JPEG 형식: FF D8 로 시작해서 FF D9 로 끝나는 숫자(바이트)들의 묶음
-//    - 큰 데이터를 조금씩 나눠서 Wi-Fi 로 보내기
+//    - 큰 데이터를 조금씩 나눠서 Wi-Fi 또는 USB 시리얼로 보내기
 //
 //  이 폴더의 다른 탭(arducam_mini.h, ov2640_regs.h)은 카메라 드라이버예요. 그대로 두세요.
 //  연결: 카메라 CS → D10,  MOSI → D11,  MISO → D12,  SCK → D13  (쉴드 SPI 단자)
 //        카메라 SDA/SCL → 쉴드 IIC 단자
-//  사용법: TEAM_NUMBER 바꾸기 → 업로드 → "CANSAT-조번호" 연결 → 브라우저에 http://192.168.4.1
+//  사용법 1 (Wi-Fi): TEAM_NUMBER 바꾸기 → 업로드 → "CANSAT-조번호" 연결 → 브라우저에 http://192.168.4.1
+//  사용법 2 (USB):   업로드 → 시리얼 모니터 닫기 → 크롬으로 serial_camera.html 열기 → [연결] → [찰칵!]
+//                    시리얼 모니터에서 h 를 보내면 사진의 숫자(FF D8 …)를 볼 수 있어요
 // ============================================================================
 #include <WiFiS3.h>
 #include <Wire.h>
@@ -22,6 +24,7 @@ char ssid[20];
 WiFiServer server(80);
 ArduCamMini camera(10);         // CS 핀 = D10
 int photoCount = 0;
+bool wifiOk = false;
 
 void setup() {
   Serial.begin(115200);
@@ -47,8 +50,10 @@ void setup() {
   }
   delay(2000);
   server.begin();
+  wifiOk = true;
   Serial.print("Wi-Fi: "); Serial.print(ssid);
   Serial.print("  →  http://"); Serial.println(WiFi.localIP());
+  Serial.println("시리얼 모니터에 h 를 보내면 사진 숫자를, serial_camera.html 로는 사진을 볼 수 있어요");
 }
 
 // 브라우저가 보낸 요청을 끝까지 읽기.  첫 줄(예: "GET /photo HTTP/1.1")을 돌려줌
@@ -74,17 +79,11 @@ String readRequest(WiFiClient& client) {
   return first;
 }
 
-// 사진 찍어서 바로 보내기
-void sendPhoto(WiFiClient& client) {
+// 사진 찍어서 out 으로 보내기 (out = Wi-Fi 손님 또는 USB 시리얼)
+// 보낸 바이트 수를 돌려줌. 0 이면 실패
+uint32_t streamPhoto(Print& out) {
   uint32_t length = camera.capture(nullptr);      // 찰칵! 사진 크기(바이트) 를 돌려줌
-  if (length == 0) {
-    client.println("HTTP/1.1 500 Error\r\nConnection: close\r\n\r\ncapture failed");
-    return;
-  }
-  client.println("HTTP/1.1 200 OK");
-  client.println("Content-Type: image/jpeg");
-  client.println("Connection: close");
-  client.println();
+  if (length == 0) return 0;
 
   uint8_t buffer[512];      // 512 바이트씩 나눠서 보내기
   int count = 0;
@@ -103,7 +102,7 @@ void sendPhoto(WiFiClient& client) {
     buffer[count++] = now;
     bool end = (before == 0xFF && now == 0xD9);        // JPEG 끝(FF D9)
     if (count == 512 || end) {
-      client.write(buffer, count);
+      out.write(buffer, count);
       sent += count;
       count = 0;
     }
@@ -112,11 +111,70 @@ void sendPhoto(WiFiClient& client) {
   camera.endBurst();
 
   photoCount++;
+  return sent;
+}
+
+void printSize(uint32_t sent) {
   Serial.print("사진 #"); Serial.print(photoCount);
   Serial.print("  크기: "); Serial.print(sent); Serial.println(" 바이트");
 }
 
+// Wi-Fi 로 사진 보내기
+void sendPhoto(WiFiClient& client) {
+  client.println("HTTP/1.1 200 OK");
+  client.println("Content-Type: image/jpeg");
+  client.println("Connection: close");
+  client.println();
+  printSize(streamPhoto(client));
+}
+
+// 시리얼 모니터에서 사진의 "숫자" 앞부분만 보기 (h 입력)
+// 처음 32 바이트만 16진수로 찍고, 나머지는 개수만 셉니다
+class HexPeek : public Print {
+public:
+  uint32_t n = 0;
+  uint8_t last2[2] = {0, 0};
+  size_t write(uint8_t b) override {
+    if (n < 32) {
+      if (b < 0x10) Serial.print('0');
+      Serial.print(b, HEX); Serial.print(n % 16 == 15 ? "\n" : " ");
+    }
+    last2[0] = last2[1]; last2[1] = b;
+    n++;
+    return 1;
+  }
+  using Print::write;
+};
+
+// USB 시리얼로 들어온 명령 처리
+//   c : 사진을 찍어서 시리얼로 보내기 (serial_camera.html 이 받아서 보여 줌)
+//   h : 사진 앞부분 숫자를 시리얼 모니터에 보여 주기
+void handleSerial() {
+  if (!Serial.available()) return;
+  char cmd = Serial.read();
+  if (cmd == 'c') {
+    Serial.println("JPEG_START");          // 여기서부터 사진이에요 (표시)
+    uint32_t sent = streamPhoto(Serial);
+    Serial.println();
+    Serial.println("JPEG_END");            // 사진 끝 (표시)
+    if (sent == 0) Serial.println("사진 찍기 실패! 카메라 연결 확인");
+    else printSize(sent);
+  } else if (cmd == 'h') {
+    HexPeek peek;
+    uint32_t sent = streamPhoto(peek);
+    if (sent == 0) { Serial.println("사진 찍기 실패! 카메라 연결 확인"); return; }
+    Serial.println("...");
+    Serial.print("마지막 두 숫자: ");
+    Serial.print(peek.last2[0], HEX); Serial.print(' '); Serial.println(peek.last2[1], HEX);
+    printSize(sent);
+    Serial.println("FF D8 로 시작해서 FF D9 로 끝나면 JPEG 사진이에요!");
+  }
+}
+
 void loop() {
+  handleSerial();                // USB 로 온 명령 먼저 확인
+  if (!wifiOk) return;
+
   WiFiClient client = server.available();
   if (!client) return;
   String request = readRequest(client);

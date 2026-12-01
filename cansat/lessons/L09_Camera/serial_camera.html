@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>USB 카메라 보기</title>
+<style>
+  :root {
+    --bg: #f6f4ef; --panel: #ffffff; --ink: #1d1f24; --muted: #6b6f78;
+    --line: #e2ded4; --accent: #2f6fde; --accent-ink: #ffffff; --ok: #1f8a4c; --bad: #c43d3d;
+    --log-bg: #f0ede6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #12151a; --panel: #1b2028; --ink: #e8eaee; --muted: #9aa1ad;
+      --line: #2c333e; --accent: #5b92f0; --accent-ink: #0b1220; --ok: #4fc27f; --bad: #ef6b6b;
+      --log-bg: #151a21;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.5 system-ui, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 16px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  button { font: inherit; font-weight: 600; padding: 10px 18px; border-radius: 10px;
+           border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  .status { margin-left: auto; font-weight: 600; }
+  .status.ok { color: var(--ok); } .status.bad { color: var(--bad); }
+  .photo { background: #000; border-radius: 14px; aspect-ratio: 4 / 3; display: grid;
+           place-items: center; overflow: hidden; border: 1px solid var(--line); }
+  .photo img { width: 100%; height: 100%; object-fit: contain; display: none; }
+  .photo p { color: #9aa1ad; margin: 0; padding: 16px; text-align: center; }
+  .info { color: var(--muted); margin: 8px 0 16px; min-height: 1.5em; }
+  label { display: inline-flex; gap: 6px; align-items: center; }
+  select { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line);
+           background: var(--panel); color: var(--ink); }
+  pre { background: var(--log-bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px;
+        height: 180px; overflow: auto; margin: 0; font: 13px/1.45 ui-monospace, Consolas, monospace;
+        white-space: pre-wrap; }
+  .warn { background: var(--panel); border: 1px solid var(--bad); color: var(--bad);
+          border-radius: 10px; padding: 12px; display: none; margin-bottom: 12px; }
+  h2 { font-size: 16px; margin: 16px 0 6px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>📷 USB 카메라 보기</h1>
+  <p class="sub">L09_Camera 를 올린 보드를 USB 로 연결하고 사진을 받아요. Wi-Fi 가 필요 없어요.</p>
+
+  <div class="warn" id="warn">이 브라우저는 USB 시리얼을 쓸 수 없어요. PC 의 <b>크롬</b> 또는 <b>엣지</b>로 이 파일을 열어 주세요.</div>
+
+  <div class="bar">
+    <button class="primary" id="btnConnect">연결</button>
+    <button id="btnShot" disabled>찰칵!</button>
+    <label><select id="auto" disabled>
+      <option value="0">자동 촬영 끄기</option>
+      <option value="3">3초마다</option>
+      <option value="5">5초마다</option>
+      <option value="10">10초마다</option>
+    </select></label>
+    <button id="btnSave" disabled>사진 저장</button>
+    <button id="btnHex" disabled>숫자 보기</button>
+    <span class="status" id="status">연결 안 됨</span>
+  </div>
+
+  <div class="photo"><img id="img" alt="캔위성 카메라 사진"><p id="empty">[연결] → [찰칵!] 을 누르면 여기에 사진이 나와요</p></div>
+  <p class="info" id="info"></p>
+
+  <h2>보드가 보낸 글자</h2>
+  <pre id="log"></pre>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let port = null, reader = null, writer = null;
+let lastBlob = null, waitingSince = 0, autoTimer = null;
+
+// 받는 상태: 'text' = 글자 줄, 'jpeg' = 사진 바이트
+let mode = 'text', lineBytes = [], jpeg = [], jpegStarted = false, prev = 0;
+const dec = new TextDecoder();
+
+if (!('serial' in navigator)) { $('warn').style.display = 'block'; $('btnConnect').disabled = true; }
+
+function log(text) {
+  const el = $('log');
+  el.textContent += text + '\n';
+  if (el.textContent.length > 20000) el.textContent = el.textContent.slice(-15000);
+  el.scrollTop = el.scrollHeight;
+}
+function setStatus(text, cls) { const s = $('status'); s.textContent = text; s.className = 'status ' + (cls || ''); }
+function setEnabled(on) { ['btnShot', 'auto', 'btnHex'].forEach(id => $(id).disabled = !on); }
+
+$('btnConnect').onclick = async () => {
+  if (port) { await disconnect(); return; }
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200, bufferSize: 65536 });
+  } catch (e) {
+    port = null;
+    setStatus(e.name === 'NotFoundError' ? '연결 취소' : '열 수 없음: 시리얼 모니터를 닫았나요?', 'bad');
+    return;
+  }
+  writer = port.writable.getWriter();
+  $('btnConnect').textContent = '연결 끊기';
+  setStatus('● 연결됨', 'ok');
+  setEnabled(true);
+  readLoop();
+};
+
+async function disconnect() {
+  stopAuto();
+  try { if (reader) await reader.cancel(); } catch (e) {}
+  try { if (writer) writer.releaseLock(); } catch (e) {}
+  try { await port.close(); } catch (e) {}
+  port = reader = writer = null;
+  $('btnConnect').textContent = '연결';
+  setStatus('연결 안 됨');
+  setEnabled(false);
+}
+
+async function readLoop() {
+  while (port && port.readable) {
+    reader = port.readable.getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        for (const b of value) feed(b);
+      }
+    } catch (e) {
+      log('[연결이 끊겼어요: ' + e.message + ']');
+    } finally {
+      reader.releaseLock();
+    }
+    if (port) { await disconnect(); setStatus('연결 끊김 (USB 확인)', 'bad'); }
+  }
+}
+
+// 바이트 하나씩 처리
+function feed(b) {
+  if (mode === 'jpeg') {
+    if (!jpegStarted) {                       // FF D8 = 사진 시작
+      if (prev === 0xFF && b === 0xD8) { jpegStarted = true; jpeg = [0xFF, 0xD8]; }
+    } else {
+      jpeg.push(b);
+      if (prev === 0xFF && b === 0xD9) { prev = 0; showPhoto(); return; }   // FF D9 = 사진 끝
+    }
+    prev = b;
+    return;
+  }
+  if (b === 0x0A) {                           // 줄 끝
+    const line = dec.decode(new Uint8Array(lineBytes)).replace(/\r$/, '');
+    lineBytes = [];
+    if (line === 'JPEG_START') { mode = 'jpeg'; jpegStarted = false; prev = 0; jpeg = []; setStatus('사진 받는 중…', 'ok'); }
+    else if (line !== '' && line !== 'JPEG_END') log(line);
+  } else if (lineBytes.length < 400) {
+    lineBytes.push(b);
+  }
+}
+
+function showPhoto() {
+  mode = 'text';
+  const ms = waitingSince ? Date.now() - waitingSince : 0;
+  waitingSince = 0;
+  lastBlob = new Blob([new Uint8Array(jpeg)], { type: 'image/jpeg' });
+  const img = $('img');
+  const old = img.src;
+  img.onload = () => {
+    $('info').textContent = `사진 ${img.naturalWidth}×${img.naturalHeight}, ${jpeg.length.toLocaleString()} 바이트` +
+      (ms ? `, ${(ms / 1000).toFixed(1)}초 걸림` : '');
+    if (old) URL.revokeObjectURL(old);
+  };
+  img.onerror = () => { $('info').textContent = '사진이 깨졌어요. 다시 찰칵! 해 보세요'; };
+  img.src = URL.createObjectURL(lastBlob);
+  img.style.display = 'block';
+  $('empty').style.display = 'none';
+  $('btnSave').disabled = false;
+  setStatus('● 연결됨', 'ok');
+}
+
+async function send(ch) {
+  if (!writer) return;
+  await writer.write(new TextEncoder().encode(ch));
+}
+
+$('btnShot').onclick = () => shoot();
+async function shoot() {
+  if (waitingSince && Date.now() - waitingSince < 10000) return;   // 아직 받는 중
+  if (mode === 'jpeg') { mode = 'text'; log('[사진을 끝까지 못 받았어요. 다시 찍어요]'); }
+  waitingSince = Date.now();
+  await send('c');
+}
+
+$('btnHex').onclick = () => send('h');
+
+$('auto').onchange = () => {
+  stopAuto();
+  const sec = +$('auto').value;
+  if (sec) { shoot(); autoTimer = setInterval(shoot, sec * 1000); }
+};
+function stopAuto() { if (autoTimer) clearInterval(autoTimer); autoTimer = null; $('auto').value = '0'; }
+
+$('btnSave').onclick = () => {
+  if (!lastBlob) return;
+  const t = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(lastBlob);
+  a.download = `cansat_${t.getFullYear()}${p(t.getMonth() + 1)}${p(t.getDate())}_${p(t.getHours())}${p(t.getMinutes())}${p(t.getSeconds())}.jpg`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+</script>
+</body>
+</html>
