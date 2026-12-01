@@ -320,6 +320,74 @@ private:
 
 JsonWriter json;
 
+// ============================================================================
+//  저장 후 전송 (store-and-forward)
+//  지상국이 안 보이는 동안에도 1초마다 기록 → 다시 연결되면 /log 로 내려보냄
+// ============================================================================
+struct __attribute__((packed)) LogRec {
+  uint16_t t;            // 부팅 후 시간 (초)
+  int16_t  alt;          // 고도 0.1 m 단위
+  int16_t  temp;         // 온도 0.1 °C 단위
+  uint8_t  hum;          // 습도 % (255 = 없음)
+  int8_t   roll, pitch;  // 기울기 (도)
+  uint8_t  acc;          // 가속도 크기 0.02 g 단위
+  uint8_t  flags;        // bit0 = GPS 위치 있음, bit4~7 = 위성 수 (최대 15)
+  int16_t  north, east;  // 첫 GPS 위치에서 북쪽/동쪽 거리, 0.1 m 단위
+};
+LogRec flightLog[LOG_SIZE];
+uint32_t logSeq = 0;                  // 다음에 쓸 기록 번호 (계속 증가)
+double logLat0 = NAN, logLon0 = NAN;  // 위치 기록의 기준점 (첫 GPS 위치)
+const int16_t LOG_NONE = -32768;
+
+int16_t clip16(double v) {
+  if (isnan(v)) return LOG_NONE;
+  if (v > 32767) return 32767;
+  if (v < -32767) return -32767;
+  return (int16_t)lround(v);
+}
+
+void recordLog() {
+  LogRec& r = flightLog[logSeq % LOG_SIZE];
+  r.t = (uint16_t)(millis() / 1000);
+  r.alt = clip16(tlm.altitude * 10.0);
+  r.temp = clip16(tlm.ahtTemp * 10.0);
+  r.hum = isnan(tlm.humidity) ? 255 : (uint8_t)constrain(lroundf(tlm.humidity), 0L, 100L);
+  r.roll = (int8_t)constrain(lroundf(tlm.roll), -127L, 127L);
+  r.pitch = (int8_t)constrain(lroundf(tlm.pitch), -127L, 127L);
+  r.acc = (uint8_t)constrain(lroundf(tlm.accMag * 50.0f), 0L, 255L);
+  bool fix = gps.location.isValid() && gps.location.age() < 3000;
+  uint8_t sats = gps.satellites.isValid() ? (uint8_t)min((uint32_t)15, gps.satellites.value()) : 0;
+  r.flags = (fix ? 1 : 0) | (sats << 4);
+  r.north = r.east = 0;
+  if (fix) {
+    double lat = gps.location.lat(), lon = gps.location.lng();
+    if (isnan(logLat0)) { logLat0 = lat; logLon0 = lon; }
+    r.north = clip16((lat - logLat0) * 1105400.0);                          // 1도 ≈ 110.54 km
+    r.east  = clip16((lon - logLon0) * 1113200.0 * cos(logLat0 * DEG_TO_RAD));
+  }
+  logSeq++;
+}
+
+// 소수점 숫자를 글자로 (printf 의 %f 를 쓰지 않음)
+void appendFixed(char* b, size_t& n, double v, int dec) {
+  if (v < 0) { b[n++] = '-'; v = -v; }
+  double scale = 1;
+  for (int i = 0; i < dec; i++) scale *= 10;
+  uint64_t x = (uint64_t)(v * scale + 0.5);
+  n += sprintf(b + n, "%lu", (unsigned long)(x / (uint64_t)scale));
+  if (dec) {
+    uint64_t fp = x % (uint64_t)scale;
+    b[n++] = '.';
+    for (int i = dec - 1; i >= 0; i--) { b[n + i] = '0' + (fp % 10); fp /= 10; }
+    n += dec;
+  }
+  b[n] = 0;
+}
+
+void appendTenth(char* b, size_t& n, int16_t v) {   // 0.1 단위 정수 → "12.3", 없으면 빈칸
+  if (v != LOG_NONE) appendFixed(b, n, v / 10.0, 1);
+}
+
 void buildTelemetryJson() {
   packetCount++;
   json.begin();
@@ -367,6 +435,8 @@ void buildTelemetryJson() {
   json.integer("photos", photoCount);
   json.integer("photo_bytes", lastPhotoBytes);
   json.integer("rssi", apMode ? 0 : WiFi.RSSI());
+  json.integer("log_seq", logSeq);
+  json.integer("log_size", LOG_SIZE);
   json.end();
 }
 
@@ -480,6 +550,45 @@ void sendText(WiFiClient& c, int code, const char* type, const char* body) {
   writeAll(c, (const uint8_t*)body, len);
 }
 
+int queryInt(const String& path, const char* key, int def);   // 아래에 있음
+
+// /log?from=번호 → 그 번호부터 최대 120개의 기록을 CSV 로 보냄
+// 첫 줄: "# next=다음에 요청할 번호 end=마지막 번호+1 oldest=남아 있는 가장 오래된 번호"
+void handleLog(WiFiClient& c, const String& path) {
+  uint32_t from = (uint32_t)max(0L, (long)queryInt(path, "from", 0));
+  uint32_t oldest = logSeq > LOG_SIZE ? logSeq - LOG_SIZE : 0;
+  if (from < oldest || from > logSeq) from = oldest;     // 너무 오래됐거나 보드가 재시작됨
+  uint32_t to = min(logSeq, from + 120);
+
+  sendHeader(c, 200, "text/csv", -1);
+  char* b = json.buf;            // JSON 버퍼를 빌려 씀 (메모리 절약)
+  const size_t CAP = sizeof(json.buf);
+  size_t n = 0;
+  n += snprintf(b, CAP, "# next=%lu end=%lu oldest=%lu\nseq,t,alt,temp,hum,roll,pitch,acc,fix,sats,lat,lon\n",
+                (unsigned long)to, (unsigned long)logSeq, (unsigned long)oldest);
+  for (uint32_t s = from; s < to; s++) {
+    const LogRec& r = flightLog[s % LOG_SIZE];
+    bool fix = r.flags & 1;
+    n += sprintf(b + n, "%lu,%u,", (unsigned long)s, (unsigned)r.t);
+    appendTenth(b, n, r.alt);  b[n++] = ',';
+    appendTenth(b, n, r.temp); b[n++] = ',';
+    if (r.hum != 255) n += sprintf(b + n, "%u", (unsigned)r.hum);
+    n += sprintf(b + n, ",%d,%d,", (int)r.roll, (int)r.pitch);
+    appendFixed(b, n, r.acc / 50.0, 2);
+    n += sprintf(b + n, ",%d,%u,", fix ? 1 : 0, (unsigned)(r.flags >> 4));
+    if (fix && !isnan(logLat0)) {
+      appendFixed(b, n, logLat0 + r.north / 1105400.0, 6);
+      b[n++] = ',';
+      appendFixed(b, n, logLon0 + r.east / (1113200.0 * cos(logLat0 * DEG_TO_RAD)), 6);
+    } else {
+      b[n++] = ',';
+    }
+    b[n++] = '\n';
+    if (n > CAP - 128) { writeAll(c, (const uint8_t*)b, n); n = 0; }   // 한 줄은 최대 약 80글자
+  }
+  if (n) writeAll(c, (const uint8_t*)b, n);
+}
+
 void handleCapture(WiFiClient& c) {
   if (!camOk) { sendText(c, 503, "text/plain", "camera not available"); return; }
   uint32_t len = cam.capture(serviceGps);
@@ -577,6 +686,8 @@ void handleClient() {
   } else if (path.startsWith("/zero")) {
     calibrateGround();
     sendText(c, 200, "application/json", "{\"ok\":true}");
+  } else if (path.startsWith("/log")) {
+    handleLog(c, path);
   } else if (path.startsWith("/res")) {
     int r = constrain(queryInt(path, "r", 1), 0, 3);
     if (camOk) cam.setResolution(r);
@@ -696,7 +807,7 @@ void setup() {
 }
 
 void loop() {
-  static uint32_t tImu = 0, tBaro = 0, tAht = 0, tSer = 0, tLed = 0;
+  static uint32_t tImu = 0, tBaro = 0, tAht = 0, tSer = 0, tLed = 0, tLog = 0;
   uint32_t now = millis();
 
   serviceGps();
@@ -706,6 +817,7 @@ void loop() {
   if (now - tAht >= AHT_PERIOD_MS)   { tAht = now;  updateAht(); }
   if (now - tSer >= SERIAL_PERIOD_MS){ tSer = now;  printStatus(); }
   if (now - tLed >= 120)             { tLed = now;  updateStatusLed(); }
+  if (now - tLog >= LOG_PERIOD_MS)   { tLog = now;  recordLog(); }
 
   handleClient();
 }

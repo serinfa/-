@@ -21,7 +21,9 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 FW = os.path.join(HERE, "..", "firmware", "CanSat_R4")
 T0 = time.time()
-state = {"pkt": 0, "photos": 0, "ground": 1008.5, "res": 1}
+state = {"pkt": 0, "photos": 0, "ground": 1008.5, "res": 1, "outage": False}
+LOG = []          # 1초마다 쌓는 기록 (보드의 /log 흉내)
+LOG_SIZE = 600
 
 
 def page_html(header_file):
@@ -42,12 +44,13 @@ def flight_profile(t):
     return 0.0, "LANDED"
 
 
-def telemetry():
+def telemetry(count=True):
     t = time.time() - T0
     alt, st = flight_profile(t)
     alt += random.gauss(0, 0.15)
     press = state["ground"] * (1 - alt / 44330) ** (1 / 0.1903)
-    state["pkt"] += 1
+    if count:
+        state["pkt"] += 1
     spin = t * 40 if st == "DESCENT" else 0
     fix = t > 8
     return {
@@ -66,7 +69,31 @@ def telemetry():
         "aht_ok": True, "bmp_ok": True, "mpu_ok": True, "cam_ok": True,
         "cam_res": ["160x120", "320x240", "640x480", "800x600"][state["res"]],
         "photos": state["photos"], "photo_bytes": 9800, "rssi": 0,
+        "log_seq": len(LOG), "log_size": LOG_SIZE,
     }
+
+
+def logger():
+    """보드처럼 1초마다 기록을 쌓음 (통신이 끊겨도 계속)."""
+    while True:
+        d = telemetry(count=False)
+        LOG.append((len(LOG), int(time.time() - T0), d["alt"], d["temp"], d["hum"], d["roll"], d["pitch"],
+                    d["acc"], d["fix"], d["sats"], d["lat"], d["lon"]))
+        time.sleep(1)
+
+
+def log_csv(frm):
+    end = len(LOG)
+    oldest = max(0, end - LOG_SIZE)
+    if frm < oldest or frm > end:
+        frm = oldest
+    to = min(end, frm + 120)
+    out = [f"# next={to} end={end} oldest={oldest}", "seq,t,alt,temp,hum,roll,pitch,acc,fix,sats,lat,lon"]
+    for r in LOG[frm:to]:
+        seq, t, alt, temp, hum, roll, pitch, acc, fix, sats, lat, lon = r
+        out.append(f"{seq},{t},{alt:.1f},{temp:.1f},{hum:.0f},{roll:.0f},{pitch:.0f},{acc:.2f},{int(fix)},{sats},"
+                   + (f"{lat:.6f},{lon:.6f}" if fix else ","))
+    return ("\n".join(out) + "\n").encode()
 
 
 def fake_jpeg():
@@ -96,11 +123,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         p = self.path
+        if p.startswith("/mock/outage"):           # 시험용: 통신 끊김 흉내 (/mock/outage?on=1)
+            state["outage"] = "on=1" in p
+            self._send(200, "text/plain", b"ok")
+            return
+        if state["outage"] and not p.startswith("/m") and p not in ("/", "/pc"):
+            time.sleep(2)                            # 응답 없음 = 신호 끊김
+            self.close_connection = True
+            return
         mobile = "Mobile" in self.headers.get("User-Agent", "")
         if p in ("/m", "/m/") or (p == "/" and mobile):
             self._send(200, "text/html; charset=utf-8", page_html("mobile_dashboard.h"))
         elif p == "/pc" or p == "/" or p.startswith("/index"):
             self._send(200, "text/html; charset=utf-8", page_html("dashboard.h"))
+        elif p.startswith("/log"):
+            m = re.search(r"from=(\d+)", p)
+            self._send(200, "text/csv", log_csv(int(m.group(1)) if m else 0))
         elif p.startswith("/data"):
             self._send(200, "application/json", json.dumps(telemetry()).encode())
         elif p.startswith("/capture"):
@@ -127,5 +165,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
+    import threading
+    threading.Thread(target=logger, daemon=True).start()
     print(f"모의 캔위성 실행 중: http://127.0.0.1:{port}  (Ctrl+C 종료)")
     http.server.ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()

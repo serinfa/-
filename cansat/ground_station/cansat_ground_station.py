@@ -17,6 +17,7 @@ CanSat 지상국 (PC용 수신 프로그램)
 import csv
 import io
 import json
+import math
 import os
 import queue
 import sys
@@ -44,7 +45,7 @@ except ImportError:
     Figure = None
 
 DEFAULT_HOST = "192.168.4.1"
-HISTORY = 7200  # 그래프에 보관할 점 개수 (0.5초 간격이면 1시간)
+HISTORY = 3600  # 그래프에 보관할 기록 수 (캔위성 기록은 1초에 1개 → 1시간)
 RES_NAMES = ["160x120", "320x240", "640x480", "800x600"]
 # 해상도별로 선택할 수 있는 자동촬영 간격 (전송 시간보다 짧은 간격은 제외)
 AUTO_ALL = ["끔", "연속", "1초", "2초", "3초", "5초", "10초", "30초", "60초"]
@@ -59,6 +60,8 @@ if getattr(sys, "frozen", False):
     LOG_DIR = os.path.join(os.path.expanduser("~"), "Documents", "CanSat_logs")
 else:
     LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs")
+
+LOG_FIELDS = ["seq", "t", "alt", "temp", "hum", "roll", "pitch", "acc", "fix", "sats", "lat", "lon", "late"]
 
 CSV_FIELDS = [
     "pc_time", "pkt", "ms", "state",
@@ -87,6 +90,8 @@ class CanSatLink:
         self.running = False
         self.lock = threading.Lock()  # 보드의 웹서버는 한 번에 한 요청만 처리
         self.thread = None
+        self.log_next = 0             # 다음에 받을 캔위성 기록 번호 (저장 후 전송)
+        self.last_log_pull = 0.0
 
     def url(self, path):
         return f"http://{self.host}{path}"
@@ -113,10 +118,40 @@ class CanSatLink:
             t0 = time.time()
             try:
                 _, body = self.get("/data")
-                self.q.put(("data", json.loads(body.decode("utf-8"))))
+                d = json.loads(body.decode("utf-8"))
+                if d.get("log_seq") is not None and d["log_seq"] < self.log_next:
+                    self.log_next = 0                     # 캔위성이 다시 켜짐 → 기록을 처음부터
+                    self.q.put(("log_reset", None))
+                self.q.put(("data", d))
+                if time.time() - self.last_log_pull > 2:
+                    self.last_log_pull = time.time()
+                    self._pull_log()
             except (urllib.error.URLError, OSError, ValueError) as e:
                 self.q.put(("error", str(e)))
             time.sleep(max(0.05, self.interval - (time.time() - t0)))
+
+    def _pull_log(self):
+        """캔위성이 1초마다 저장한 기록을 받아 옴. 신호가 끊긴 동안의 기록도 여기서 채워짐."""
+        for _ in range(15):
+            _, body = self.get(f"/log?from={self.log_next}", timeout=6)
+            lines = body.decode("utf-8").strip().split("\n")
+            head = dict(kv.split("=") for kv in lines[0].lstrip("# ").split())
+            nxt, end = int(head["next"]), int(head["end"])
+            recs = []
+            for ln in lines[2:]:
+                c = ln.split(",")
+                if len(c) < 12 or int(c[0]) < self.log_next:
+                    continue
+                num = lambda i: float(c[i]) if c[i] != "" else None
+                recs.append({"seq": int(c[0]), "t": int(c[1]), "alt": num(2), "temp": num(3), "hum": num(4),
+                             "roll": num(5), "pitch": num(6), "acc": num(7), "fix": c[8] == "1",
+                             "sats": int(c[9]), "lat": num(10), "lon": num(11),
+                             "late": end - int(c[0]) > 5})   # 5초보다 늦게 받은 기록 = 끊긴 동안 저장된 것
+            if recs:
+                self.q.put(("log", recs))
+            self.log_next = nxt
+            if nxt >= end:
+                break
 
     def capture_async(self):
         def work():
@@ -167,8 +202,10 @@ class GroundStation(tk.Tk):
         self.last_img = None       # 원본 크기 사진 (PIL)
         self.viewer = None         # 크게 보기 창
         self._fit_job = None
-        self.hist = {k: deque(maxlen=HISTORY) for k in ("t", "alt", "temp", "press", "acc", "roll", "pitch")}
-        self.track = deque(maxlen=8000)
+        self.hist = {k: deque(maxlen=HISTORY) for k in ("t", "alt", "temp", "hum", "acc", "roll", "pitch", "late")}
+        self.track = deque(maxlen=HISTORY)   # (경도, 위도, 늦게 받음?)
+        self.filled = 0
+        self.log_csv = None
         self.t_start = None
 
         self._build_ui()
@@ -237,7 +274,8 @@ class GroundStation(tk.Tk):
                                ("axyz", "가속도 XYZ (g)"), ("gxyz", "자이로 XYZ (°/s)")])
         group("GPS (NEO-7M)", [("fix", "상태"), ("lat", "위도"), ("lon", "경도"), ("galt", "GPS 고도"),
                               ("gspd", "속도"), ("sats", "위성 / HDOP"), ("utc", "UTC 시각")])
-        group("시스템", [("sensors", "센서"), ("rssi", "Wi-Fi 신호"), ("log", "기록 파일")])
+        group("시스템", [("sensors", "센서"), ("rssi", "Wi-Fi 신호"), ("log", "기록 파일"),
+                       ("filled", "캔위성 기록")])
 
         # 가운데: 그래프
         mid = ttk.Frame(body)
@@ -319,10 +357,16 @@ class GroundStation(tk.Tk):
         self.csv_writer = csv.DictWriter(self.csv_file, fieldnames=CSV_FIELDS, extrasaction="ignore")
         self.csv_writer.writeheader()
         self.vals["log"].set(os.path.relpath(path, LOG_DIR))
+        self.log_csv = open(os.path.join(self.session_dir, "cansat_log.csv"), "w", newline="", encoding="utf-8-sig")
+        self.log_writer = csv.DictWriter(self.log_csv, fieldnames=LOG_FIELDS, extrasaction="ignore")
+        self.log_writer.writeheader()
 
     def _close_log(self):
         if self.csv_file:
             self.csv_file.close()
+        if self.log_csv:
+            self.log_csv.close()
+            self.log_csv = None
         self.csv_file = None
         self.csv_writer = None
 
@@ -384,6 +428,12 @@ class GroundStation(tk.Tk):
                     self.cam_var.set(f"촬영 실패: {payload}")
                 elif kind == "error":
                     self.msg_var.set(f"통신 오류: {payload}")
+                elif kind == "log":
+                    self._on_log(payload)
+                elif kind == "log_reset":
+                    for dq in self.hist.values():
+                        dq.clear()
+                    self.track.clear()
                 elif kind == "info":
                     self.msg_var.set(payload)
         except queue.Empty:
@@ -437,14 +487,22 @@ class GroundStation(tk.Tk):
             self.csv_writer.writerow(row)
             self.csv_file.flush()
 
-        if self.t_start is None:
-            self.t_start = time.time()
+
+    def _on_log(self, recs):
+        """캔위성 기록(1초 간격)으로 그래프·GPS 궤적·cansat_log.csv 를 만듦."""
         h = self.hist
-        h["t"].append(time.time() - self.t_start)
-        for k in ("alt", "temp", "press", "acc", "roll", "pitch"):
-            h[k].append(d.get(k))
-        if d.get("fix") and d.get("lat") is not None:
-            self.track.append((d["lon"], d["lat"]))
+        for r in recs:
+            for k in ("t", "alt", "temp", "hum", "acc", "roll", "pitch", "late"):
+                h[k].append(r[k])
+            if r["fix"] and r["lat"] is not None:
+                self.track.append((r["lon"], r["lat"], r["late"]))
+            if r["late"]:
+                self.filled += 1
+            if self.log_csv:
+                self.log_writer.writerow(r)
+        if self.log_csv:
+            self.log_csv.flush()
+        self.vals["filled"].set(f"{len(h['t'])}개 / 채운 기록 {self.filled}개")
 
     def _on_image(self, data, seconds):
         self.capturing = False
@@ -545,25 +603,34 @@ class GroundStation(tk.Tk):
 
     def _redraw(self):
         t = list(self.hist["t"])
+        late = list(self.hist["late"])
 
         def series(k):
             return [float("nan") if x is None else x for x in self.hist[k]]
 
+        def late_dots(ax, ys):
+            """신호가 끊긴 동안 저장됐다가 나중에 받은 기록 = 보라색 점"""
+            pts = [(x, y) for x, y, lt in zip(t, ys, late) if lt and y == y]
+            if pts:
+                ax.plot(*zip(*pts), ".", color="tab:purple", markersize=3, label="stored & forwarded")
+
         a = self.ax_alt
         a.clear()
         a.plot(t, series("alt"), color="tab:blue")
+        late_dots(a, series("alt"))
         a.set_title("Altitude (m)")
-        a.set_xlabel("time (s)")
+        a.set_xlabel("CanSat time (s)  ·  purple = stored while out of range")
         a.grid(alpha=0.3)
 
         a = self.ax_env
         a.clear()
         a.plot(t, series("temp"), color="tab:orange", label="Temp °C")
-        a.set_title("Temperature (orange) / Pressure hPa (purple)")
+        late_dots(a, series("temp"))
+        a.set_title("Temperature °C (orange) / Humidity % (green)")
         a.grid(alpha=0.3)
         a2 = a.twinx() if not hasattr(self, "_ax_env2") else self._ax_env2
         a2.clear()
-        a2.plot(t, series("press"), color="tab:purple", label="Pressure hPa")
+        a2.plot(t, series("hum"), color="tab:green", label="Humidity %")
         self._ax_env2 = a2
 
         a = self.ax_imu
@@ -577,12 +644,23 @@ class GroundStation(tk.Tk):
 
         a = self.ax_map
         a.clear()
-        a.set_title("GPS track")
+        a.set_title("GPS track from base (blue square)")
         if self.track:
-            xs, ys = zip(*self.track)
+            lon, lat, lt = zip(*self.track)
+            # 위도·경도 → 출발점(기지)에서 동쪽/북쪽으로 몇 m 인지
+            k = math.cos(math.radians(lat[0]))
+            xs = [(x - lon[0]) * 111320 * k for x in lon]
+            ys = [(y - lat[0]) * 110540 for y in lat]
             a.plot(xs, ys, "-", color="tab:green", alpha=0.6)
-            a.plot(xs[-1], ys[-1], "o", color="tab:red")
-            a.ticklabel_format(useOffset=False)
+            lx = [x for x, l in zip(xs, lt) if l]
+            ly = [y for y, l in zip(ys, lt) if l]
+            if lx:
+                a.plot(lx, ly, ".", color="tab:purple", markersize=4)
+            a.plot(xs[0], ys[0], "s", color="tab:blue")       # 출발 (기지)
+            a.plot(xs[-1], ys[-1], "o", color="tab:red")      # 지금
+            a.set_xlabel("east (m)")
+            a.set_ylabel("north (m)")
+            a.set_aspect("equal", adjustable="datalim")
         else:
             a.text(0.5, 0.5, "waiting for GPS fix", ha="center", va="center", transform=a.transAxes)
         a.grid(alpha=0.3)

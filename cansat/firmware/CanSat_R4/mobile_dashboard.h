@@ -73,7 +73,7 @@ a{color:var(--acc)}
 <canvas id="hz" style="height:120px;margin-top:6px"></canvas></div>
 <div class="card"><div class="k">GPS</div><div class="v" id="gsum">--</div></div>
 <div class="card">
-<div class="k">기록 — 받은 데이터 <span id="logn">0</span>행</div>
+<div class="k">기록 — 받은 기록 <span id="logn">0</span>개 (1초에 1개) · 끊겼다가 채운 기록 <b id="filled">0</b>개</div>
 <div class="row"><button onclick="dlcsv()">CSV 저장</button><button onclick="zero()">고도 0m 설정</button></div>
 <div class="k" style="margin-top:10px"><a href="/pc">PC 화면으로 보기</a></div>
 </div>
@@ -96,7 +96,8 @@ a{color:var(--acc)}
 <section class="tab" id="t2">
 <div class="card"><div class="k">고도 (m) <span class="v" id="c0v"></span></div><canvas id="c0" style="height:150px"></canvas></div>
 <div class="card"><div class="k">온도 (°C) <span class="v" id="c1v"></span></div><canvas id="c1" style="height:120px"></canvas></div>
-<div class="card"><div class="k">가속도 (g) <span class="v" id="c2v"></span></div><canvas id="c2" style="height:120px"></canvas></div>
+<div class="card"><div class="k">습도 (%) <span class="v" id="c2v"></span></div><canvas id="c2" style="height:120px"></canvas></div>
+<div class="k" style="padding:0 4px">보라색 = 신호가 끊긴 동안 캔위성이 저장해 두었다가 나중에 보내 준 기록 (저장 후 전송)</div>
 </section>
 
 <!-- GPS -->
@@ -113,7 +114,7 @@ a{color:var(--acc)}
 <div class="row"><button onclick="copyLL()">좌표 복사</button><a id="map" href="#" target="_blank" style="display:flex;text-decoration:none"><button style="width:100%">지도 열기</button></a></div>
 </div>
 <div class="card">
-<div class="k">첫 GPS 위치(발사 지점)에서</div>
+<div class="k">기지(기준점)에서</div>
 <div style="display:flex;align-items:center;gap:14px">
 <span class="arrow" id="arr">⬆</span>
 <div><div class="big" id="dist">--</div><div class="k" id="brg">--</div></div>
@@ -122,7 +123,7 @@ a{color:var(--acc)}
 <div><div class="k">GPS 고도</div><div class="v" id="galt">--</div></div>
 <div><div class="k">속도</div><div class="v" id="gspd">--</div></div>
 </div>
-<button class="btn" style="margin-top:8px" onclick="home=null;trk=[]">현재 위치를 기준점으로</button>
+<button class="btn" style="margin-top:8px" onclick="if(D.fix){home=[D.lat,D.lon];draw()}">현재 위치를 기준점으로</button>
 </div>
 <div class="card"><div class="k">이동 궤적 (위=북)</div><canvas id="trk" style="height:220px"></canvas></div>
 </section>
@@ -135,8 +136,10 @@ a{color:var(--acc)}
 </nav>
 <script>
 const $=id=>document.getElementById(id);
-const N=7200;  // 0.5초마다 1개 → 최근 1시간 보관 (운동장 탐사 전체)
-let H=[],rows=[],trk=[],home=null,last=0,busy=false,lastCap=0,cur=0,photo=null,D={};
+// 그래프·궤적·CSV 는 캔위성이 1초마다 저장한 기록(/log)으로 만듭니다.
+// 신호가 끊겼다 이어지면 놓친 기록을 받아 와서 빈 곳을 채웁니다 (저장 후 전송).
+const N=3600;  // 1초에 1개 → 최근 1시간 보관
+let R=[],logNext=0,logBusy=false,filled=0,home=null,last=0,busy=false,lastCap=0,cur=0,photo=null,D={};
 const f=(v,d,u)=>v==null?'--':v.toFixed(d)+(u||'');
 function sig(ms){const c=new AbortController();setTimeout(()=>c.abort(),ms);return c.signal}
 function tab(i){cur=i;document.querySelectorAll('.tab').forEach((t,k)=>t.classList.toggle('on',k==i));
@@ -162,7 +165,7 @@ function show(d){
   $('ll').textContent=d.lat.toFixed(6)+', '+d.lon.toFixed(6);
   $('map').href='https://maps.google.com/?q='+d.lat+','+d.lon;
   if(!home)home=[d.lat,d.lon];
-  const p=xy(d.lat,d.lon);trk.push(p);if(trk.length>8000)trk.shift();
+  const p=xy(d.lat,d.lon);
   const dist=Math.hypot(p[0],p[1]),b=(Math.atan2(p[0],p[1])*180/Math.PI+360)%360;
   $('dist').textContent=dist<1000?dist.toFixed(0)+' m':(dist/1000).toFixed(2)+' km';
   $('brg').textContent='방위 '+b.toFixed(0)+'° ('+['북','북동','동','남동','남','남서','서','북서'][Math.round(b/45)%8]+')';
@@ -170,10 +173,26 @@ function show(d){
  }
  $('camst').textContent='해상도 '+d.cam_res+' · 촬영 '+d.photos+'장 · 마지막 '+(d.photo_bytes/1024).toFixed(1)+' KB';
  if(!resSynced&&RES_NAME.indexOf(d.cam_res)>=0){resSynced=true;$('res').value=RES_NAME.indexOf(d.cam_res);applyLimits()}
- H.push([d.alt,d.temp,d.acc]);if(H.length>N)H.shift();
- rows.push([new Date().toISOString(),d.pkt,d.ms,d.state,d.alt,d.vs,d.press,d.temp,d.hum,d.ax,d.ay,d.az,d.gx,d.gy,d.gz,d.roll,d.pitch,d.fix,d.lat,d.lon,d.galt,d.sats,d.gspd]);
- $('logn').textContent=rows.length;
+ if(d.log_seq!=null&&d.log_seq<logNext){R=[];logNext=0;filled=0}   // 캔위성이 다시 켜짐 → 새로 시작
  draw();
+}
+async function pullLog(){
+ if(logBusy||busy)return;logBusy=true;
+ try{
+  for(let k=0;k<15;k++){
+   const r=await fetch('/log?from='+logNext,{signal:sig(6000)});const L=(await r.text()).trim().split('\n');
+   const m=/next=(\d+) end=(\d+)/.exec(L[0]);if(!m)break;const next=+m[1],end=+m[2];
+   for(const ln of L.slice(2)){const c=ln.split(',');const seq=+c[0];if(seq<logNext)continue;
+    const num=i=>c[i]===''?null:+c[i];
+    const late=end-seq>5;if(late)filled++;          // 5초보다 늦게 받은 기록 = 끊긴 동안 저장된 것
+    R.push({seq,t:+c[1],alt:num(2),temp:num(3),hum:num(4),roll:+c[5],pitch:+c[6],acc:+c[7],fix:c[8]=='1',sats:+c[9],lat:num(10),lon:num(11),late});
+   }
+   if(R.length>N)R.splice(0,R.length-N);
+   logNext=next;if(next>=end)break;
+  }
+  $('logn').textContent=R.length;$('filled').textContent=filled;draw();
+ }catch(e){}
+ logBusy=false;
 }
 function xy(la,lo){const R=6371000,k=Math.PI/180;return[(lo-home[1])*k*R*Math.cos(home[0]*k),(la-home[0])*k*R]}
 function fit(c){const p=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;c.width=w*p;c.height=h*p;const x=c.getContext('2d');x.scale(p,p);return[x,w,h]}
@@ -189,23 +208,26 @@ function horizon(roll,pitch){
  x.strokeStyle='#ffd33d';x.lineWidth=3;x.beginPath();x.moveTo(w/2-36,h/2);x.lineTo(w/2-10,h/2);x.moveTo(w/2+10,h/2);x.lineTo(w/2+36,h/2);x.stroke();
 }
 function line(k){
- const[x,w,h]=fit($('c'+k)),col=['#4fa3ff','#ff9f43','#3fb950'][k];
- const v=H.map(r=>r[k]);const g=v.filter(a=>a!=null);if(g.length<2)return;
+ const[x,w,h]=fit($('c'+k)),col=['#4fa3ff','#ff9f43','#3fb950'][k],key=['alt','temp','hum'][k];
+ const v=R.map(r=>r[key]);const g=v.filter(a=>a!=null);if(g.length<2)return;
  let mn=Math.min(...g),mx=Math.max(...g);if(mx-mn<1){mn-=.5;mx+=.5}
  x.strokeStyle='#2a333d';x.lineWidth=1;for(let i=1;i<4;i++){x.beginPath();x.moveTo(0,h*i/4);x.lineTo(w,h*i/4);x.stroke()}
  x.fillStyle='#8b98a5';x.font='11px system-ui';x.fillText(mx.toFixed(1),4,12);x.fillText(mn.toFixed(1),4,h-4);
- x.strokeStyle=col;x.lineWidth=2.5;x.beginPath();let s=false;
- v.forEach((a,i)=>{if(a==null)return;const px=i*w/(v.length-1),py=h-6-(a-mn)/(mx-mn)*(h-12);s?x.lineTo(px,py):x.moveTo(px,py);s=true});x.stroke();
- x.textAlign='right';x.fillText('최근 '+Math.max(1,Math.round(v.length/120))+'분 · 지금 →',w-4,12);x.textAlign='left';
- $('c'+k+'v').textContent='현재 '+g[g.length-1].toFixed(k==2?2:1);
+ x.lineWidth=2.5;let prev=null;
+ v.forEach((a,i)=>{if(a==null){prev=null;return}const px=i*w/(v.length-1),py=h-6-(a-mn)/(mx-mn)*(h-12);
+  if(prev){x.strokeStyle=R[i].late?'#a371f7':col;x.beginPath();x.moveTo(prev[0],prev[1]);x.lineTo(px,py);x.stroke()}prev=[px,py]});
+ x.textAlign='right';x.fillText('최근 '+Math.max(1,Math.round(v.length/60))+'분 · 지금 →',w-4,12);x.textAlign='left';
+ $('c'+k+'v').textContent='현재 '+g[g.length-1].toFixed(k==2?0:1);
 }
 function track(){
  const[x,w,h]=fit($('trk'));x.strokeStyle='#2a333d';x.strokeRect(.5,.5,w-1,h-1);
+ const G=R.filter(r=>r.fix&&r.lat!=null);if(G.length&&!home)home=[G[0].lat,G[0].lon];
+ const trk=G.map(r=>xy(r.lat,r.lon));
  if(!trk.length){x.fillStyle='#8b98a5';x.font='13px system-ui';x.fillText('GPS FIX 대기',w/2-40,h/2);return}
  const m=Math.max(10,...trk.map(p=>Math.max(Math.abs(p[0]),Math.abs(p[1]))))*1.15,s=Math.min(w,h)/2/m;
  const P=p=>[w/2+p[0]*s,h/2-p[1]*s];
  x.fillStyle='#8b98a5';x.font='11px system-ui';x.fillText('N ↑   범위 ±'+m.toFixed(0)+' m',6,14);
- x.strokeStyle='#3fb950';x.lineWidth=2;x.beginPath();trk.forEach((p,i)=>{const[a,b]=P(p);i?x.lineTo(a,b):x.moveTo(a,b)});x.stroke();
+ x.lineWidth=2;for(let i=1;i<trk.length;i++){const[a0,b0]=P(trk[i-1]),[a1,b1]=P(trk[i]);x.strokeStyle=G[i].late?'#a371f7':'#3fb950';x.beginPath();x.moveTo(a0,b0);x.lineTo(a1,b1);x.stroke()}
  x.fillStyle='#4fa3ff';x.beginPath();x.arc(w/2,h/2,5,0,7);x.fill();
  const[a,b]=P(trk[trk.length-1]);x.fillStyle='#f85149';x.beginPath();x.arc(a,b,6,0,7);x.fill();
 }
@@ -221,8 +243,9 @@ function save(url,name){const a=document.createElement('a');a.href=url;a.downloa
 function stamp(){return new Date().toISOString().slice(0,19).replace(/[:T]/g,'-')}
 function savePhoto(){if(photo)save(photo,'cansat_'+stamp()+'.jpg');else alert('먼저 촬영하세요')}
 function dlcsv(){
- const h='time,pkt,ms,state,alt,vs,press,temp,hum,ax,ay,az,gx,gy,gz,roll,pitch,fix,lat,lon,galt,sats,gspd\n';
- save(URL.createObjectURL(new Blob([h+rows.map(r=>r.join(',')).join('\n')],{type:'text/csv'})),'cansat_'+stamp()+'.csv');
+ const h='seq,t_s,alt_m,temp_c,hum_pct,roll,pitch,acc_g,fix,sats,lat,lon,late\n';
+ const body=R.map(r=>[r.seq,r.t,r.alt,r.temp,r.hum,r.roll,r.pitch,r.acc,r.fix?1:0,r.sats,r.lat,r.lon,r.late?1:0].map(v=>v==null?'':v).join(',')).join('\n');
+ save(URL.createObjectURL(new Blob([h+body],{type:'text/csv'})),(D.name||'cansat')+'_'+stamp()+'.csv');
 }
 function zoom(){$('img').classList.toggle('max')}
 function copyLL(){const t=$('ll').textContent;if(navigator.clipboard&&isSecureContext)navigator.clipboard.writeText(t);else prompt('좌표 (길게 눌러 복사)',t)}
@@ -251,6 +274,7 @@ setInterval(()=>{
  const a=+$('auto').value;if(a&&!busy&&Date.now()-lastCap>a*1000)capture();
 },500);
 window.addEventListener('resize',draw);
+setInterval(pullLog,2000);
 applyLimits();
 poll();
 </script></body></html>)rawliteral";
