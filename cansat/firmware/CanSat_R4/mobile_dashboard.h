@@ -135,7 +135,8 @@ a{color:var(--acc)}
 </nav>
 <script>
 const $=id=>document.getElementById(id);
-const N=180;let H=[],rows=[],trk=[],home=null,last=0,busy=false,lastCap=0,cur=0,photo=null,D={};
+const N=7200;  // 0.5초마다 1개 → 최근 1시간 보관 (운동장 탐사 전체)
+let H=[],rows=[],trk=[],home=null,last=0,busy=false,lastCap=0,cur=0,photo=null,D={};
 const f=(v,d,u)=>v==null?'--':v.toFixed(d)+(u||'');
 function sig(ms){const c=new AbortController();setTimeout(()=>c.abort(),ms);return c.signal}
 function tab(i){cur=i;document.querySelectorAll('.tab').forEach((t,k)=>t.classList.toggle('on',k==i));
@@ -161,7 +162,7 @@ function show(d){
   $('ll').textContent=d.lat.toFixed(6)+', '+d.lon.toFixed(6);
   $('map').href='https://maps.google.com/?q='+d.lat+','+d.lon;
   if(!home)home=[d.lat,d.lon];
-  const p=xy(d.lat,d.lon);trk.push(p);if(trk.length>2000)trk.shift();
+  const p=xy(d.lat,d.lon);trk.push(p);if(trk.length>8000)trk.shift();
   const dist=Math.hypot(p[0],p[1]),b=(Math.atan2(p[0],p[1])*180/Math.PI+360)%360;
   $('dist').textContent=dist<1000?dist.toFixed(0)+' m':(dist/1000).toFixed(2)+' km';
   $('brg').textContent='방위 '+b.toFixed(0)+'° ('+['북','북동','동','남동','남','남서','서','북서'][Math.round(b/45)%8]+')';
@@ -195,6 +196,7 @@ function line(k){
  x.fillStyle='#8b98a5';x.font='11px system-ui';x.fillText(mx.toFixed(1),4,12);x.fillText(mn.toFixed(1),4,h-4);
  x.strokeStyle=col;x.lineWidth=2.5;x.beginPath();let s=false;
  v.forEach((a,i)=>{if(a==null)return;const px=i*w/(v.length-1),py=h-6-(a-mn)/(mx-mn)*(h-12);s?x.lineTo(px,py):x.moveTo(px,py);s=true});x.stroke();
+ x.textAlign='right';x.fillText('최근 '+Math.max(1,Math.round(v.length/120))+'분 · 지금 →',w-4,12);x.textAlign='left';
  $('c'+k+'v').textContent='현재 '+g[g.length-1].toFixed(k==2?2:1);
 }
 function track(){

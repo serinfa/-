@@ -44,7 +44,7 @@ except ImportError:
     Figure = None
 
 DEFAULT_HOST = "192.168.4.1"
-HISTORY = 600
+HISTORY = 7200  # 그래프에 보관할 점 개수 (0.5초 간격이면 1시간)
 RES_NAMES = ["160x120", "320x240", "640x480", "800x600"]
 # 해상도별로 선택할 수 있는 자동촬영 간격 (전송 시간보다 짧은 간격은 제외)
 AUTO_ALL = ["끔", "연속", "1초", "2초", "3초", "5초", "10초", "30초", "60초"]
@@ -168,7 +168,7 @@ class GroundStation(tk.Tk):
         self.viewer = None         # 크게 보기 창
         self._fit_job = None
         self.hist = {k: deque(maxlen=HISTORY) for k in ("t", "alt", "temp", "press", "acc", "roll", "pitch")}
-        self.track = deque(maxlen=5000)
+        self.track = deque(maxlen=8000)
         self.t_start = None
 
         self._build_ui()

@@ -106,7 +106,8 @@ a{color:var(--acc)}
 </main>
 <script>
 const $=id=>document.getElementById(id);
-const N=240;let hist=[],rows=[],last=0,camBusy=false,lastCap=0;
+const N=7200;  // 0.5초마다 1개 → 최근 1시간 보관
+let hist=[],rows=[],last=0,camBusy=false,lastCap=0;
 const f=(v,d,u)=>v==null?'--':v.toFixed(d)+(u||'');
 function tm(ms){const c=new AbortController();setTimeout(()=>c.abort(),ms);return c.signal}
 async function poll(){
@@ -160,7 +161,7 @@ function chart(){
   const v=hist.map(r=>r[k]).filter(a=>a!=null);if(v.length<2)continue;
   let mn=Math.min(...v),mx=Math.max(...v);if(mx-mn<1){mn-=.5;mx+=.5}
   x.strokeStyle=col[k];x.lineWidth=2;x.beginPath();let st=false;
-  hist.forEach((r,i)=>{if(r[k]==null)return;const px=i*w/(N-1),py=h-6-(r[k]-mn)/(mx-mn)*(h-12);st?x.lineTo(px,py):x.moveTo(px,py);st=true});
+  hist.forEach((r,i)=>{if(r[k]==null)return;const px=i*w/Math.max(hist.length-1,1),py=h-6-(r[k]-mn)/(mx-mn)*(h-12);st?x.lineTo(px,py):x.moveTo(px,py);st=true});
   x.stroke();x.fillStyle=col[k];x.font='12px system-ui';x.fillText(['고도','온도','가속도'][k]+' '+v[v.length-1].toFixed(1)+'  ('+mn.toFixed(1)+'~'+mx.toFixed(1)+')',8,16+k*15);
  }
 }
