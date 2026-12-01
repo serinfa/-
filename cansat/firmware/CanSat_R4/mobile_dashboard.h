@@ -50,7 +50,7 @@ a{color:var(--acc)}
 .arrow{font-size:40px;display:inline-block;transition:transform .3s}
 </style></head><body>
 <header>
-<span class="dot" id="dot"></span><span id="st">STANDBY</span>
+<span class="dot" id="dot"></span><b id="name" style="font-size:14px">CanSat</b><span id="st" class="pill">STANDBY</span>
 <span class="sp"></span>
 <span class="pill" id="sens">센서</span><span class="pill" id="pkt">#0</span>
 </header>
@@ -146,6 +146,7 @@ async function poll(){
 }
 function show(d){
  $('st').textContent=d.state;$('pkt').textContent='#'+d.pkt;
+ if(d.name&&$('name').textContent!==d.name){$('name').textContent=d.name;document.title=d.name}
  const bad=[['AHT',d.aht_ok],['BMP',d.bmp_ok],['MPU',d.mpu_ok],['CAM',d.cam_ok],['GPS',d.gps_chars>0]].filter(x=>!x[1]).map(x=>x[0]);
  $('sens').textContent=bad.length?'⚠ '+bad.join(','):'센서 OK';$('sens').className='pill '+(bad.length?'bad':'ok');
  $('alt').textContent=f(d.alt,1);$('vs').textContent=f(d.vs,1,' m/s');$('maxalt').textContent=f(d.max_alt,1,' m');

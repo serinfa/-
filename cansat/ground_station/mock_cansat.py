@@ -51,7 +51,7 @@ def telemetry():
     spin = t * 40 if st == "DESCENT" else 0
     fix = t > 8
     return {
-        "pkt": state["pkt"], "ms": int(t * 1000), "state": st,
+        "pkt": state["pkt"], "ms": int(t * 1000), "state": st, "name": "CANSAT-A1B2", "id": "A1B2",
         "temp": 21.5 - alt * 0.0065 + random.gauss(0, 0.05), "hum": 45 + random.gauss(0, 0.3),
         "btemp": 22.1 - alt * 0.0065, "press": press, "alt": alt,
         "alt_abs": alt + 38, "vs": -6.0 if st == "DESCENT" else (8.0 if st == "ASCENT" else 0.0),

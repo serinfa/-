@@ -393,6 +393,9 @@ class GroundStation(tk.Tk):
     def _on_data(self, d):
         self.last_rx = time.time()
         v = self.vals
+        if d.get("name") and getattr(self, "_shown_name", None) != d["name"]:
+            self._shown_name = d["name"]   # 여러 대 중 어느 캔위성인지 창 제목에 표시
+            self.title(f"CanSat 지상국 — {d['name']}")
         self.alt_big.set(f"{fmt(d.get('alt'), 1)} m")
         v["state"].set(d.get("state", "--"))
         v["pkt"].set(str(d.get("pkt")))

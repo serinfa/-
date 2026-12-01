@@ -33,7 +33,7 @@ a{color:var(--acc)}
 .wide{grid-column:1/-1}
 </style></head><body>
 <header>
-<h1>🛰 CanSat 지상국</h1>
+<h1>🛰 <span id="name">CanSat</span> 지상국</h1>
 <span id="conn" class="pill bad">연결 끊김</span>
 <span id="state" class="pill">STANDBY</span>
 <span id="pkt" class="pill">패킷 0</span>
@@ -118,6 +118,7 @@ async function poll(){
 }
 function show(d){
  $('pkt').textContent='패킷 '+d.pkt;
+ if(d.name&&$('name').textContent!==d.name){$('name').textContent=d.name;document.title=d.name+' 지상국'}
  $('state').textContent=d.state;
  const s=[['AHT',d.aht_ok],['BMP',d.bmp_ok],['MPU',d.mpu_ok],['CAM',d.cam_ok],['GPS',d.gps_chars>0]];
  const bad=s.filter(x=>!x[1]).map(x=>x[0]);

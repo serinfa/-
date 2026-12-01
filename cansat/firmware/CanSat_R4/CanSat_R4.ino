@@ -82,6 +82,9 @@ IPAddress myIP;
 bool apMode = true;
 StatusDisplay statusLed;
 const char* wifiText = "...";   // LED 매트릭스에 표시할 Wi-Fi 상태
+char cansatTag[8] = "R4";       // 이 캔위성의 번호 (Wi-Fi 이름 뒷부분)
+char apSsid[32] = "CANSAT-R4";  // 실제 AP 이름
+uint16_t cansatNum = 0;
 
 // ---------------------------------------------------------------------------
 //  GPS 수신은 다른 작업 중에도 계속 해야 버퍼가 넘치지 않습니다.
@@ -312,6 +315,8 @@ void buildTelemetryJson() {
   json.begin();
   json.integer("pkt", packetCount);
   json.integer("ms", millis());
+  json.str("name", apMode ? apSsid : STA_SSID);
+  json.str("id", cansatTag);
   json.str("state", STATE_NAMES[flightState]);
   // 환경
   json.num("temp", tlm.ahtTemp, 2);
@@ -358,20 +363,41 @@ void buildTelemetryJson() {
 // ============================================================================
 //  Wi-Fi
 // ============================================================================
+// 캔위성 이름 만들기: CANSAT_ID 가 0 이면 MCU 고유번호(128bit)로 4자리 16진수 생성
+void makeCansatName() {
+#if CANSAT_ID > 0
+  cansatNum = CANSAT_ID;
+  snprintf(cansatTag, sizeof(cansatTag), "%02u", (unsigned)CANSAT_ID);
+#else
+  const bsp_unique_id_t* uid = R_BSP_UniqueIdGet();   // RA4M1 칩마다 다른 번호
+  uint32_t h = 2166136261UL;                            // FNV-1a 해시
+  for (int i = 0; i < 4; i++) {
+    uint32_t w = uid->unique_id_words[i];
+    for (int b = 0; b < 4; b++) { h ^= (w >> (8 * b)) & 0xFF; h *= 16777619UL; }
+  }
+  cansatNum = (uint16_t)(h ^ (h >> 16));
+  snprintf(cansatTag, sizeof(cansatTag), "%04X", cansatNum);
+#endif
+  snprintf(apSsid, sizeof(apSsid), "%s%s", AP_SSID_PREFIX, cansatTag);
+}
+
 void startAccessPoint() {
   apMode = true;
+  static const uint8_t CHANNELS[3] = {1, 6, 11};
+  uint8_t ch = AP_CHANNEL ? AP_CHANNEL : CHANNELS[cansatNum % 3];
   WiFi.config(IPAddress(192, 168, 4, 1));
-  int st = WiFi.beginAP(AP_SSID, AP_PASSWORD, AP_CHANNEL);
+  int st = WiFi.beginAP(apSsid, AP_PASSWORD, ch);
   if (st != WL_AP_LISTENING) {
     Log.println(F("[WiFi] AP 시작 실패"));
     wifiText = "NO";
   } else {
-    wifiText = "AP";
+    wifiText = cansatTag;          // LED 에 이 캔위성 번호 표시
   }
   delay(2000);
   myIP = WiFi.localIP();
-  Log.print(F("[WiFi] AP 모드  SSID: ")); Log.print(AP_SSID);
-  Log.print(F("  PW: ")); Log.println(AP_PASSWORD);
+  Log.print(F("[WiFi] AP 모드  SSID: ")); Log.print(apSsid);
+  Log.print(F("  PW: ")); Log.print(AP_PASSWORD);
+  Log.print(F("  채널: ")); Log.println(ch);
 }
 
 bool connectStation() {
@@ -586,10 +612,9 @@ void printStatus() {
 //  setup / loop
 // ============================================================================
 void updateStatusLed() {
-  static bool beat = false;
-  beat = !beat;
+  bool beat = (millis() / 500) % 2;
   bool ok[5] = {ahtOk, bmpOk, mpuOk, camOk, gps.charsProcessed() > 0};
-  statusLed.show(wifiText, ok, beat);
+  statusLed.show(wifiText, ok, beat);   // 긴 글자는 자동으로 흘러가며 표시
 }
 
 void setup() {
@@ -597,7 +622,9 @@ void setup() {
   uint32_t t0 = millis();
   while (!Serial && millis() - t0 < 2000) {}   // USB 없이도 부팅되도록 최대 2초만 대기
   statusLed.begin();   // LED 매트릭스에 "..." 표시
+  makeCansatName();
   Log.println(F("\n===== CanSat R4 부팅 ====="));
+  Log.print(F("[ID] 이 캔위성 이름: ")); Log.println(apSsid);
 
   Serial1.begin(GPS_BAUD);
   // 주의: UNO R4 에서 Wire.setClock() 을 호출하면 I2C 장치가 안 잡히는 경우가 있어
@@ -668,7 +695,7 @@ void loop() {
   if (now - tBaro >= BARO_PERIOD_MS) { tBaro = now; updateBaro(); }
   if (now - tAht >= AHT_PERIOD_MS)   { tAht = now;  updateAht(); }
   if (now - tSer >= SERIAL_PERIOD_MS){ tSer = now;  printStatus(); }
-  if (now - tLed >= 500)             { tLed = now;  updateStatusLed(); }
+  if (now - tLed >= 120)             { tLed = now;  updateStatusLed(); }
 
   handleClient();
 }

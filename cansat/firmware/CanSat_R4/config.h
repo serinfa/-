@@ -14,10 +14,16 @@
 #define WIFI_MODE_STA 1
 #define WIFI_MODE     WIFI_MODE_AP
 
-// AP 모드에서 캔위성이 만드는 Wi-Fi (비밀번호는 8자 이상)
-#define AP_SSID       "CANSAT-R4"
-#define AP_PASSWORD   "cansat1234"
-#define AP_CHANNEL    6
+// AP 모드에서 캔위성이 만드는 Wi-Fi 이름 = AP_SSID_PREFIX + 캔위성 번호
+//   CANSAT_ID = 0     → 보드 고유번호로 자동 생성 (예: CANSAT-A1B2)
+//                       체험 캠프처럼 여러 대에 "같은 코드"를 올려도 이름이 모두 달라집니다.
+//   CANSAT_ID = 1~99  → 직접 정한 번호 (예: 7 → CANSAT-07). 보드마다 다르게 바꿔서 업로드.
+//   이 보드의 이름은 LED 매트릭스(가운데 빨간 LED)에 표시됩니다.
+#define CANSAT_ID       0
+#define AP_SSID_PREFIX  "CANSAT-"
+#define AP_PASSWORD     "cansat1234"      // 8자 이상
+// 0 = 자동: 번호에 따라 채널 1/6/11 로 나눠서 여러 대가 서로 덜 방해합니다.
+#define AP_CHANNEL      0
 
 // STA 모드에서 접속할 공유기/핫스팟
 #define STA_SSID      "MyRouter"
