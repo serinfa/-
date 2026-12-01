@@ -12,6 +12,7 @@ cansat/
 │   ├── dashboard.h              보드에 들어가는 웹 대시보드 (PC용)
 │   ├── mobile_dashboard.h       휴대폰 전용 화면
 │   └── status_display.h         LED 매트릭스 상태 표시 / 안전한 시리얼 출력
+├── lessons/                     ← 캠프용 단계별 코딩 수업 예제 9차시 (lessons/README.md)
 └── ground_station/
     ├── cansat_ground_station.py PC 지상국 프로그램 (그래프, 사진, CSV 기록)
     ├── mock_cansat.py           하드웨어 없이 시험하는 캔위성 시뮬레이터
