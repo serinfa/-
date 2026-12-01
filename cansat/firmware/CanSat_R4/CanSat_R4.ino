@@ -33,6 +33,11 @@
 #include "mobile_dashboard.h"
 #include "status_display.h"
 
+// 탭 파일 중 하나만 예전 버전이면 이상하게 동작하므로 컴파일 단계에서 막습니다.
+#if !defined(STATUS_DISPLAY_VERSION) || STATUS_DISPLAY_VERSION < 2
+#error "status_display.h 가 예전 버전입니다. GitHub 에서 최신 status_display.h 로 바꾸세요."
+#endif
+
 // ---------------------------------------------------------------------------
 //  전역 객체
 // ---------------------------------------------------------------------------

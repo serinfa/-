@@ -13,6 +13,7 @@
 //                    오른쪽 끝 점은 1초마다 깜빡임 (프로그램이 살아 있다는 표시)
 // ============================================================================
 #pragma once
+#define STATUS_DISPLAY_VERSION 2   // 숫자/A~F 글꼴 + 흘러가는 표시
 #include <Arduino.h>
 #include "Arduino_LED_Matrix.h"   // UNO R4 WiFi 보드 패키지에 기본 포함
 
