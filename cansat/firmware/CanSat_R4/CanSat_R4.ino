@@ -28,6 +28,21 @@
 #include <math.h>
 
 #include "config.h"
+
+// config.h 가 예전 버전이라 새 설정이 없을 때 쓰는 기본값
+// (Wi-Fi 설정을 지키려고 예전 config.h 를 그대로 쓰는 경우에도 컴파일되도록)
+#ifndef CANSAT_ID
+#define CANSAT_ID 0              // 0 = 보드 고유번호로 자동 이름 (CANSAT-A1B2)
+#endif
+#ifndef AP_SSID_PREFIX
+#define AP_SSID_PREFIX "CANSAT-"
+#endif
+#ifndef LOG_SIZE
+#define LOG_SIZE 600             // 저장 후 전송: 최근 10분 (1초에 1개)
+#endif
+#ifndef LOG_PERIOD_MS
+#define LOG_PERIOD_MS 1000
+#endif
 #include "arducam_mini.h"
 #include "dashboard.h"
 #include "mobile_dashboard.h"
