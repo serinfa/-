@@ -54,10 +54,20 @@
 #define SEA_LEVEL_HPA       1013.25f   // 절대 고도 계산용 해면 기압 (당일 기상값으로 바꾸면 정확)
 #define GROUND_SAMPLES      40         // 부팅 시 지상 기준 기압 평균 샘플 수
 
-// 비행 상태 판정 (상대 고도 기준, m)
-#define LAUNCH_ALT_M        8.0f       // 이 고도 이상 + 상승 → ASCENT
-#define APOGEE_DROP_M       3.0f       // 최고점 대비 이만큼 내려가면 → DESCENT
-#define LANDED_ALT_M        5.0f       // 이 고도 이하 + 정지 → LANDED
+// 비행 방식에 맞춰 상태 판정 기준을 고르세요 (상대 고도 기준, m)
+//   FLIGHT_PROFILE 1 = 운동장 테스트: 손으로 던지기, 구령대·계단에서 떨어뜨리기 (높이 1~10m)
+//   FLIGHT_PROFILE 0 = 드론·로켓 비행 (높이 수십 m 이상)
+#define FLIGHT_PROFILE      1
+
+#if FLIGHT_PROFILE == 1
+#define LAUNCH_ALT_M        1.5f       // 이 고도 이상 + 빠르게 상승(1m/s 이상) → ASCENT
+#define APOGEE_DROP_M       0.8f       // 최고점 대비 이만큼 내려가면 → DESCENT
+#define LANDED_ALT_M        1.0f       // 이 고도 이하 + 5초 정지 → LANDED
+#else
+#define LAUNCH_ALT_M        8.0f
+#define APOGEE_DROP_M       3.0f
+#define LANDED_ALT_M        5.0f
+#endif
 
 // ---------------------------------------------------------------------------
 // 5) 주기 (ms)

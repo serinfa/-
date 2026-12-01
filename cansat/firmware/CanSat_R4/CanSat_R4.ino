@@ -230,7 +230,12 @@ void updateBaro() {
   // 비행 상태 판정
   switch (flightState) {
     case ST_STANDBY:
-      if (tlm.altitude > LAUNCH_ALT_M && tlm.vSpeed > 1.0f) flightState = ST_ASCENT;
+      if (tlm.altitude > LAUNCH_ALT_M && tlm.vSpeed > 1.0f) {
+        flightState = ST_ASCENT;                       // 빠르게 올라감 (던지기, 드론)
+      } else if (tlm.maxAlt > LAUNCH_ALT_M && tlm.altitude < tlm.maxAlt - APOGEE_DROP_M &&
+                 tlm.vSpeed < -1.0f) {
+        flightState = ST_DESCENT;                      // 높은 곳(구령대 등)에 들고 가서 떨어뜨림
+      }
       break;
     case ST_ASCENT:
       if (tlm.altitude < tlm.maxAlt - APOGEE_DROP_M) flightState = ST_DESCENT;
