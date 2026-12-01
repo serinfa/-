@@ -9,7 +9,7 @@
 //  이 폴더의 다른 탭(arducam_mini.h, ov2640_regs.h)은 카메라 드라이버예요. 그대로 두세요.
 //  연결: 카메라 CS → D10,  MOSI → D11,  MISO → D12,  SCK → D13  (쉴드 SPI 단자)
 //        카메라 SDA/SCL → 쉴드 IIC 단자
-//  사용법: TEAM_NUMBER 바꾸기 → 업로드 → "CANSAT-조번호" 연결 → 192.168.4.1
+//  사용법: TEAM_NUMBER 바꾸기 → 업로드 → "CANSAT-조번호" 연결 → 브라우저에 http://192.168.4.1
 // ============================================================================
 #include <WiFiS3.h>
 #include <Wire.h>
@@ -36,11 +36,42 @@ void setup() {
   else Serial.println("카메라 I2C 연결 확인 (SDA/SCL)");
 
   sprintf(ssid, "CANSAT-%02d", TEAM_NUMBER);
+  if (WiFi.status() == WL_NO_MODULE) {
+    Serial.println("Wi-Fi 모듈 응답 없음! 보드를 다시 꽂아 보세요");
+    return;
+  }
   WiFi.config(IPAddress(192, 168, 4, 1));
-  WiFi.beginAP(ssid, "cansat1234");
+  if (WiFi.beginAP(ssid, "cansat1234") != WL_AP_LISTENING) {
+    Serial.println("Wi-Fi 시작 실패! RESET 버튼을 눌러 보세요");
+    return;
+  }
   delay(2000);
   server.begin();
-  Serial.print("Wi-Fi: "); Serial.print(ssid); Serial.println("  →  192.168.4.1");
+  Serial.print("Wi-Fi: "); Serial.print(ssid);
+  Serial.print("  →  http://"); Serial.println(WiFi.localIP());
+}
+
+// 브라우저가 보낸 요청을 끝까지 읽기.  첫 줄(예: "GET /photo HTTP/1.1")을 돌려줌
+// 나머지 줄(머리말)도 빈 줄이 나올 때까지 읽어 줘야 브라우저가 답장을 잘 받아요.
+String readRequest(WiFiClient& client) {
+  String first = "";
+  bool firstDone = false;
+  int lineLength = 0;
+  unsigned long t0 = millis();
+  while (client.connected() && millis() - t0 < 2000) {
+    if (!client.available()) continue;
+    char c = client.read();
+    if (c == '\r') continue;
+    if (c == '\n') {
+      if (!firstDone) firstDone = true;
+      else if (lineLength == 0) break;      // 빈 줄 = 요청 끝
+      lineLength = 0;
+      continue;
+    }
+    if (!firstDone && first.length() < 100) first += c;
+    lineLength++;
+  }
+  return first;
 }
 
 // 사진 찍어서 바로 보내기
@@ -88,7 +119,9 @@ void sendPhoto(WiFiClient& client) {
 void loop() {
   WiFiClient client = server.available();
   if (!client) return;
-  String request = client.readStringUntil('\n');
+  String request = readRequest(client);
+  if (request.length() == 0) { client.stop(); return; }   // 빈 접속은 무시
+  Serial.print("요청: "); Serial.println(request);
 
   if (request.indexOf("GET /photo") >= 0) {
     sendPhoto(client);
