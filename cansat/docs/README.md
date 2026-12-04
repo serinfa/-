@@ -8,7 +8,7 @@
 | [기술 문서](technical-doc.md) | 개발·유지보수 | 시스템 구성, 펌웨어 구조, 비행 상태, HTTP 규약, 저장 후 전송, 메모리, 지상국 구조, 빌드 |
 | [학생 활동지](student-worksheet.md) | 학생 | ①~⑤ 활동 순서에 맞춘 활동지 (① 인공위성 이야기는 A4 양면 2장 분량) |
 | [캠프 준비 체크리스트](camp-checklist.md) | 선생님 | 1주 전 ~ 당일 준비, 보드 점검표, 시간대별 체크, 현장 문제 해결 |
-| [강의 슬라이드](slides/README.md) | 선생님 | 30장 강의 자료 원본 (HTML) |
+| [강의 슬라이드](slides/README.md) | 선생님 | 33장 강의 자료 원본 (HTML) |
 | [캔위성 번호 스티커](stickers/cansat-stickers.pdf) | 선생님 | A4 1장에 CANSAT-01~20 스티커 20개 + 선생님용 번호표 ([원본 HTML](stickers/stickers.html)) |
 
 ![시스템 구성도](images/system-diagram.png)
