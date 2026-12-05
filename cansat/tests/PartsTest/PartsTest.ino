@@ -1,41 +1,40 @@
 // ============================================================================
 //  캔위성 부품 점검 (PartsTest)
 //
-//  센서 4가지를 하나씩 검사해서 [통과] / [주의] / [실패] 로 알려 줍니다.
-//    1 AHT20 (온도·습도)   2 BMP280 (기압·고도)   3 MPU6050 (기울기)   4 GPS (NEO-7M)
+//  센서 3가지를 하나씩 검사해서 [통과] / [주의] / [실패] 로 알려 줍니다.
+//    1 AHT20 (온도·습도)   2 BMP280 (기압·고도)   3 MPU6050 (기울기)
+//  GPS 는 위치를 잡는 데 시간이 걸려서 따로 검사해요 → ../GpsTest
 //
 //  사용법
 //    1) 이 폴더(PartsTest)째 Arduino IDE 로 열고 업로드
 //    2) 시리얼 모니터 115200 → 결과표 확인
 //    3) 시리얼 모니터에 글자를 보내 다시 검사
-//         a = 전체 다시   1~4 = 하나만   m = 센서 값 실시간 보기 (아무 글자나 보내면 멈춤)
+//         a = 전체 다시   1~3 = 하나만   m = 센서 값 실시간 보기 (아무 글자나 보내면 멈춤)
 //
 //  LED 매트릭스 결과 (USB 없이 배터리만 꽂아도 볼 수 있어요)
 //    맨 처음 1초 동안 LED 가 모두 켜짐 → 꺼진 칸이 있으면 LED 매트릭스 불량
-//    그다음 막대 4개 = 부품 1~4 (왼쪽부터)
-//      막대가 꽉 참 = 통과,   반만 참 = 주의,   바닥 점 하나 = 실패
+//    그다음 아래 화면이 계속 돌아가며 나와요
+//      [번호 ✓] [번호 ✗] …  부품마다 1초씩 (예: 왼쪽 숫자 2 + 오른쪽 ✗ = BMP280 실패)
+//      [큰 ✓]  모두 정상   /   [큰 !]  주의만 있음   /   [큰 ✗]  실패가 있음   (2초)
 //
-//  필요한 라이브러리: Adafruit AHTX0, Adafruit BMP280 Library, TinyGPSPlus
+//  필요한 라이브러리: Adafruit AHTX0, Adafruit BMP280 Library
 // ============================================================================
 #include <Wire.h>
 #include <Arduino_LED_Matrix.h>
 #include <Adafruit_AHTX0.h>
 #include <Adafruit_BMP280.h>
-#include <TinyGPSPlus.h>
 
 uint8_t MPU_ADDR = 0x68;         // 보통 0x68, 모듈의 AD0 핀이 HIGH 면 0x69 (검사할 때 자동으로 찾음)
-const long GPS_BAUD = 9600;
 
 enum Result { NOT_RUN, PASS, WARN, FAIL };
-const int PARTS = 4;
-const char* PART_NAME[PARTS + 1] = {"", "AHT20 온도·습도", "BMP280 기압", "MPU6050 기울기", "GPS"};
+const int PARTS = 3;
+const char* PART_NAME[PARTS + 1] = {"", "AHT20 온도·습도", "BMP280 기압", "MPU6050 기울기"};
 Result result[PARTS + 1];
 String detail[PARTS + 1];
 
 ArduinoLEDMatrix matrix;
 Adafruit_AHTX0 aht;
 Adafruit_BMP280 bmp;
-TinyGPSPlus gps;
 bool bmpOk = false;
 bool mpuOk = false;
 
@@ -86,25 +85,72 @@ bool mpuReadAll(float a[3], float g[3]) {
 }
 
 // ---------------------------------------------------------------- LED 매트릭스
+// 8x8 그림 (1 = 켜짐)
+const uint8_t ICON_OK[8] = {   // ✓
+  0b00000000, 0b00000001, 0b00000011, 0b10000110, 0b11001100, 0b01111000, 0b00110000, 0b00000000};
+const uint8_t ICON_NG[8] = {   // ✗
+  0b10000001, 0b11000011, 0b01100110, 0b00111100, 0b00111100, 0b01100110, 0b11000011, 0b10000001};
+const uint8_t ICON_WARN[8] = { // !
+  0b00011000, 0b00011000, 0b00011000, 0b00011000, 0b00011000, 0b00000000, 0b00011000, 0b00011000};
+// 3x5 숫자 (각 줄 3비트)
+const uint8_t DIGIT[10][5] = {
+  {7, 5, 5, 5, 7}, {2, 6, 2, 2, 7}, {7, 1, 7, 4, 7}, {7, 1, 3, 1, 7}, {5, 5, 7, 1, 1},
+  {7, 4, 7, 1, 7}, {7, 4, 7, 5, 7}, {7, 1, 1, 2, 2}, {7, 5, 7, 5, 7}, {7, 5, 7, 1, 7}};
+
+uint8_t frame[8][12];
+
+void drawIcon(const uint8_t icon[8], int col) {
+  for (int r = 0; r < 8; r++)
+    for (int c = 0; c < 8; c++)
+      if (icon[r] & (0x80 >> c)) frame[r][col + c] = 1;
+}
+
+void drawDigit(int d, int col) {
+  for (int r = 0; r < 5; r++)
+    for (int c = 0; c < 3; c++)
+      if (DIGIT[d][r] & (4 >> c)) frame[r + 1][col + c] = 1;
+}
+
 void showAllOn() {
-  uint8_t frame[8][12];
   memset(frame, 1, sizeof(frame));
   matrix.renderBitmap(frame, 8, 12);
 }
 
-// 막대 4개: 부품마다 2칸 폭 막대 + 1칸 띄움 (왼쪽부터 부품 1~4)
-void showResults() {
-  uint8_t frame[8][12];
+const uint8_t* iconFor(Result r) {
+  if (r == PASS) return ICON_OK;
+  if (r == WARN) return ICON_WARN;
+  return ICON_NG;
+}
+
+// LED 화면을 차례로 바꿔 줌: 부품 1, 2, 3 (각 1초) → 종합 결과 (2초) → 다시 처음
+int ledStep = 0;
+unsigned long ledNext = 0;
+void ledTick() {
+  if (millis() < ledNext) return;
   memset(frame, 0, sizeof(frame));
-  for (int n = 1; n <= PARTS; n++) {
-    int col = (n - 1) * 3;          // 0, 3, 6, 9
-    int top = 8;                    // 실행 안 함 = 아무것도 안 켬
-    if (result[n] == PASS) top = 0;
-    else if (result[n] == WARN) top = 4;
-    else if (result[n] == FAIL) top = 7;
-    for (int row = top; row < 8; row++) { frame[row][col] = 1; frame[row][col + 1] = 1; }
+  if (ledStep < PARTS) {
+    int n = ledStep + 1;
+    drawDigit(n, 0);
+    if (result[n] != NOT_RUN) drawIcon(iconFor(result[n]), 4);
+    ledNext = millis() + 1000;
+  } else {
+    Result all = PASS;
+    for (int n = 1; n <= PARTS; n++) {
+      if (result[n] == FAIL || result[n] == NOT_RUN) all = FAIL;
+      else if (result[n] == WARN && all == PASS) all = WARN;
+    }
+    drawIcon(iconFor(all), 2);
+    ledNext = millis() + 2000;
   }
   matrix.renderBitmap(frame, 8, 12);
+  ledStep = (ledStep + 1) % (PARTS + 1);
+}
+
+// 새 결과가 나오면 처음부터 다시 보여 주기
+void showResults() {
+  ledStep = 0;
+  ledNext = 0;
+  ledTick();
 }
 
 // ---------------------------------------------------------------- 검사들
@@ -186,34 +232,11 @@ void testMPU() {
   else report(3, PASS, s);
 }
 
-void testGPS() {
-  // 3초 동안 GPS 가 보내는 글자를 받아 봄 (GPS 는 1초에 한 번 문장을 보내요)
-  uint32_t charsBefore = gps.charsProcessed();
-  uint32_t okBefore = gps.passedChecksum();
-  unsigned long t0 = millis();
-  while (millis() - t0 < 3000) {
-    while (Serial1.available()) gps.encode(Serial1.read());
-  }
-  uint32_t chars = gps.charsProcessed() - charsBefore;
-  uint32_t good = gps.passedChecksum() - okBefore;
-  if (chars == 0) { report(4, FAIL, "글자가 안 들어와요 (GPS TX → D0, 전원 확인)"); return; }
-  if (good == 0) { report(4, FAIL, "글자는 오는데 깨져 있어요 (속도 9600 확인)"); return; }
-  int sats = gps.satellites.isValid() ? gps.satellites.value() : 0;
-  if (gps.location.isValid()) {
-    report(4, PASS, "위치 잡힘  위성 " + String(sats) + "개  " +
-                    String(gps.location.lat(), 5) + ", " + String(gps.location.lng(), 5));
-  } else {
-    report(4, WARN, "연결은 정상, 아직 위치 못 잡음 (위성 " + String(sats) +
-                    "개). 하늘이 보이는 곳에서 1~5분 기다리기");
-  }
-}
-
 void runTest(int n) {
   switch (n) {
     case 1: testAHT(); break;
     case 2: testBMP(); break;
     case 3: testMPU(); break;
-    case 4: testGPS(); break;
   }
   showResults();
 }
@@ -232,7 +255,7 @@ void printSummary() {
   if (fail == 0 && warn == 0) Serial.println("모든 부품이 정상이에요!");
   else if (fail == 0) Serial.println("부품은 연결됐어요. [주의] 항목만 다시 확인하세요.");
   else Serial.println("[실패] 항목의 배선을 확인하고, 시리얼 모니터에 번호를 보내 다시 검사하세요.");
-  Serial.println("다시 검사: a = 전체, 1~4 = 하나만, m = 센서 값 실시간 보기");
+  Serial.println("다시 검사: a = 전체, 1~3 = 하나만, m = 센서 값 실시간 보기");
   Serial.println("------------------------------------------------");
 }
 
@@ -252,7 +275,6 @@ void liveMonitor() {
   if (!bmpOk) testBMP();
   if (!mpuOk) testMPU();
   while (!Serial.available()) {
-    while (Serial1.available()) gps.encode(Serial1.read());
     sensors_event_t hum, temp;
     if (aht.getEvent(&hum, &temp)) {
       Serial.print("온도 "); Serial.print(temp.temperature, 1);
@@ -264,13 +286,11 @@ void liveMonitor() {
       float roll = atan2(a[1], a[2]) * 57.3;
       float pitch = atan2(-a[0], sqrt(a[1] * a[1] + a[2] * a[2])) * 57.3;
       Serial.print("기울기 좌우 "); Serial.print(roll, 0);
-      Serial.print(" 앞뒤 "); Serial.print(pitch, 0); Serial.print("  ");
+      Serial.print(" 앞뒤 "); Serial.print(pitch, 0);
     }
-    Serial.print("GPS 위성 "); Serial.println(gps.satellites.isValid() ? (int)gps.satellites.value() : 0);
+    Serial.println();
     unsigned long t0 = millis();
-    while (millis() - t0 < 500 && !Serial.available()) {
-      while (Serial1.available()) gps.encode(Serial1.read());
-    }
+    while (millis() - t0 < 500 && !Serial.available()) ledTick();
   }
   while (Serial.available()) Serial.read();
   Serial.println("실시간 보기를 멈췄어요");
@@ -284,7 +304,6 @@ void setup() {
 
   matrix.begin();
   showAllOn();               // LED 매트릭스 점검: 1초 동안 모두 켜짐
-  Serial1.begin(GPS_BAUD);
   Wire.begin();
   delay(1000);               // 센서가 깨어날 시간 + LED 확인 시간
 
@@ -292,7 +311,7 @@ void setup() {
 }
 
 void loop() {
-  while (Serial1.available()) gps.encode(Serial1.read());   // GPS 는 계속 읽어 두기
+  ledTick();                 // LED 결과 화면 바꾸기
 
   if (!Serial.available()) return;
   char c = Serial.read();
