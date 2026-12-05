@@ -175,6 +175,10 @@ void testMPU() {
   else if (who == 0x70) chip = "MPU6500";
   else if (who == 0x71 || who == 0x73) chip = "MPU9250 계열";
   else if (who == 0x19) chip = "MPU6886";
+  else if (who == 0x72) chip = "MPU6050 복제 칩";
+  else if (who == 0x12) chip = "ICM-20602";
+  else if (who == 0xAF) chip = "ICM-20608";
+  else if (who == 0x98) chip = "ICM-20689";
   String s = "가속도 합 " + String(total, 2) + " g (가만히 두면 약 1), 주소 0x" + String(MPU_ADDR, HEX) +
              ", " + chip + " (WHO_AM_I 0x" + String(who, HEX) + ")";
   if (total == 0) report(3, FAIL, s + "  값이 모두 0");
