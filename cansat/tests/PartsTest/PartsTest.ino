@@ -1,48 +1,41 @@
 // ============================================================================
 //  캔위성 부품 점검 (PartsTest)
 //
-//  부품 6가지를 하나씩 검사해서 [통과] / [주의] / [실패] 로 알려 줍니다.
-//    1 AHT20 (온도·습도)   2 BMP280 (기압·고도)   3 MPU6050 (기울기)
-//    4 카메라 (ArduCAM)    5 GPS (NEO-7M)          6 Wi-Fi 모듈
+//  센서 4가지를 하나씩 검사해서 [통과] / [주의] / [실패] 로 알려 줍니다.
+//    1 AHT20 (온도·습도)   2 BMP280 (기압·고도)   3 MPU6050 (기울기)   4 GPS (NEO-7M)
 //
 //  사용법
 //    1) 이 폴더(PartsTest)째 Arduino IDE 로 열고 업로드
 //    2) 시리얼 모니터 115200 → 결과표 확인
 //    3) 시리얼 모니터에 글자를 보내 다시 검사
-//         a = 전체 다시   1~6 = 하나만   m = 센서 값 실시간 보기 (아무 글자나 보내면 멈춤)
+//         a = 전체 다시   1~4 = 하나만   m = 센서 값 실시간 보기 (아무 글자나 보내면 멈춤)
 //
 //  LED 매트릭스 결과 (USB 없이 배터리만 꽂아도 볼 수 있어요)
 //    맨 처음 1초 동안 LED 가 모두 켜짐 → 꺼진 칸이 있으면 LED 매트릭스 불량
-//    그다음 막대 6개 = 부품 1~6 (왼쪽부터)
+//    그다음 막대 4개 = 부품 1~4 (왼쪽부터)
 //      막대가 꽉 참 = 통과,   반만 참 = 주의,   바닥 점 하나 = 실패
 //
 //  필요한 라이브러리: Adafruit AHTX0, Adafruit BMP280 Library, TinyGPSPlus
-//  arducam_mini.h, ov2640_regs.h 탭은 카메라 드라이버입니다. 지우지 마세요.
 // ============================================================================
 #include <Wire.h>
-#include <SPI.h>
-#include <WiFiS3.h>
 #include <Arduino_LED_Matrix.h>
 #include <Adafruit_AHTX0.h>
 #include <Adafruit_BMP280.h>
 #include <TinyGPSPlus.h>
-#include "arducam_mini.h"
 
-const uint8_t CAM_CS = 10;       // 카메라 CS 핀
 const uint8_t MPU_ADDR = 0x68;
 const long GPS_BAUD = 9600;
 
 enum Result { NOT_RUN, PASS, WARN, FAIL };
-const char* PART_NAME[7] = {"", "AHT20 온도·습도", "BMP280 기압", "MPU6050 기울기",
-                            "카메라", "GPS", "Wi-Fi 모듈"};
-Result result[7];
-String detail[7];
+const int PARTS = 4;
+const char* PART_NAME[PARTS + 1] = {"", "AHT20 온도·습도", "BMP280 기압", "MPU6050 기울기", "GPS"};
+Result result[PARTS + 1];
+String detail[PARTS + 1];
 
 ArduinoLEDMatrix matrix;
 Adafruit_AHTX0 aht;
 Adafruit_BMP280 bmp;
 TinyGPSPlus gps;
-ArduCamMini camera(CAM_CS);
 bool bmpOk = false;
 bool mpuOk = false;
 
@@ -99,17 +92,17 @@ void showAllOn() {
   matrix.renderBitmap(frame, 8, 12);
 }
 
-// 막대 6개: 부품마다 1칸 막대 + 1칸 띄움 (왼쪽부터 부품 1~6)
+// 막대 4개: 부품마다 2칸 폭 막대 + 1칸 띄움 (왼쪽부터 부품 1~4)
 void showResults() {
   uint8_t frame[8][12];
   memset(frame, 0, sizeof(frame));
-  for (int n = 1; n <= 6; n++) {
-    int col = (n - 1) * 2;          // 0, 2, 4, 6, 8, 10
+  for (int n = 1; n <= PARTS; n++) {
+    int col = (n - 1) * 3;          // 0, 3, 6, 9
     int top = 8;                    // 실행 안 함 = 아무것도 안 켬
     if (result[n] == PASS) top = 0;
     else if (result[n] == WARN) top = 4;
     else if (result[n] == FAIL) top = 7;
-    for (int row = top; row < 8; row++) frame[row][col] = 1;
+    for (int row = top; row < 8; row++) { frame[row][col] = 1; frame[row][col + 1] = 1; }
   }
   matrix.renderBitmap(frame, 8, 12);
 }
@@ -127,7 +120,7 @@ void scanI2C() {
   }
   if (found == 0) Serial.print(" 없음! (SDA/SCL, 전원선 확인)");
   Serial.println();
-  Serial.println("  기대하는 주소: 0x30 카메라, 0x38 AHT20, 0x68 MPU6050, 0x76 또는 0x77 BMP280");
+  Serial.println("  기대하는 주소: 0x38 AHT20, 0x68 MPU6050, 0x76 또는 0x77 BMP280 (0x30 은 카메라)");
 }
 
 void testAHT() {
@@ -177,32 +170,6 @@ void testMPU() {
   else report(3, PASS, s);
 }
 
-void testCamera() {
-  uint8_t err = camera.begin(1);    // 320x240
-  if (err == 1) { report(4, FAIL, "SPI 응답 없음 (CS→D10, MOSI→D11, MISO→D12, SCK→D13)"); return; }
-  if (err == 2) { report(4, FAIL, "I2C 응답 없음 (카메라 SDA/SCL 확인)"); return; }
-  delay(300);                       // 첫 사진 전에 노출 맞추기
-  uint32_t len = camera.capture(nullptr);
-  if (len == 0) { report(4, FAIL, "사진 찍기 실패 (시간 초과)"); return; }
-
-  // 사진이 FF D8 로 시작해서 FF D9 로 끝나는지 확인
-  camera.beginBurst();
-  uint8_t before = 0, now = 0;
-  bool start = false, end = false;
-  uint32_t size = 0;
-  for (uint32_t i = 0; i < len; i++) {
-    before = now;
-    now = camera.readByte();
-    if (!start) { if (before == 0xFF && now == 0xD8) { start = true; size = 2; } continue; }
-    size++;
-    if (before == 0xFF && now == 0xD9) { end = true; break; }
-  }
-  camera.endBurst();
-  String s = "320x240 사진 " + String(size) + " 바이트";
-  if (start && end) report(4, PASS, s);
-  else report(4, WARN, "사진 모양이 깨졌어요 (시작 " + String(start ? "O" : "X") + ", 끝 " + String(end ? "O" : "X") + ")");
-}
-
 void testGPS() {
   // 3초 동안 GPS 가 보내는 글자를 받아 봄 (GPS 는 1초에 한 번 문장을 보내요)
   uint32_t charsBefore = gps.charsProcessed();
@@ -213,26 +180,16 @@ void testGPS() {
   }
   uint32_t chars = gps.charsProcessed() - charsBefore;
   uint32_t good = gps.passedChecksum() - okBefore;
-  if (chars == 0) { report(5, FAIL, "글자가 안 들어와요 (GPS TX → D0, 전원 확인)"); return; }
-  if (good == 0) { report(5, FAIL, "글자는 오는데 깨져 있어요 (속도 9600 확인)"); return; }
+  if (chars == 0) { report(4, FAIL, "글자가 안 들어와요 (GPS TX → D0, 전원 확인)"); return; }
+  if (good == 0) { report(4, FAIL, "글자는 오는데 깨져 있어요 (속도 9600 확인)"); return; }
   int sats = gps.satellites.isValid() ? gps.satellites.value() : 0;
   if (gps.location.isValid()) {
-    report(5, PASS, "위치 잡힘  위성 " + String(sats) + "개  " +
+    report(4, PASS, "위치 잡힘  위성 " + String(sats) + "개  " +
                     String(gps.location.lat(), 5) + ", " + String(gps.location.lng(), 5));
   } else {
-    report(5, WARN, "연결은 정상, 아직 위치 못 잡음 (위성 " + String(sats) +
+    report(4, WARN, "연결은 정상, 아직 위치 못 잡음 (위성 " + String(sats) +
                     "개). 하늘이 보이는 곳에서 1~5분 기다리기");
   }
-}
-
-void testWiFi() {
-  if (WiFi.status() == WL_NO_MODULE) { report(6, FAIL, "Wi-Fi 모듈 응답 없음 (USB 다시 꽂기)"); return; }
-  String s = "펌웨어 " + String(WiFi.firmwareVersion());
-  int n = WiFi.scanNetworks();
-  if (n < 0) { report(6, WARN, s + ", 주변 Wi-Fi 검색 실패"); return; }
-  int cansats = 0;
-  for (int i = 0; i < n; i++) if (String(WiFi.SSID(i)).startsWith("CANSAT-")) cansats++;
-  report(6, PASS, s + ", 주변 Wi-Fi " + String(n) + "개 (그중 CANSAT " + String(cansats) + "개)");
 }
 
 void runTest(int n) {
@@ -240,16 +197,14 @@ void runTest(int n) {
     case 1: testAHT(); break;
     case 2: testBMP(); break;
     case 3: testMPU(); break;
-    case 4: testCamera(); break;
-    case 5: testGPS(); break;
-    case 6: testWiFi(); break;
+    case 4: testGPS(); break;
   }
   showResults();
 }
 
 void printSummary() {
   int pass = 0, warn = 0, fail = 0;
-  for (int n = 1; n <= 6; n++) {
+  for (int n = 1; n <= PARTS; n++) {
     if (result[n] == PASS) pass++;
     else if (result[n] == WARN) warn++;
     else if (result[n] == FAIL) fail++;
@@ -261,7 +216,7 @@ void printSummary() {
   if (fail == 0 && warn == 0) Serial.println("모든 부품이 정상이에요!");
   else if (fail == 0) Serial.println("부품은 연결됐어요. [주의] 항목만 다시 확인하세요.");
   else Serial.println("[실패] 항목의 배선을 확인하고, 시리얼 모니터에 번호를 보내 다시 검사하세요.");
-  Serial.println("다시 검사: a = 전체, 1~6 = 하나만, m = 센서 값 실시간 보기");
+  Serial.println("다시 검사: a = 전체, 1~4 = 하나만, m = 센서 값 실시간 보기");
   Serial.println("------------------------------------------------");
 }
 
@@ -270,7 +225,7 @@ void runAll() {
   Serial.println("========== 캔위성 부품 점검 ==========");
   scanI2C();
   Serial.println();
-  for (int n = 1; n <= 6; n++) runTest(n);
+  for (int n = 1; n <= PARTS; n++) runTest(n);
   printSummary();
 }
 
@@ -315,8 +270,7 @@ void setup() {
   showAllOn();               // LED 매트릭스 점검: 1초 동안 모두 켜짐
   Serial1.begin(GPS_BAUD);
   Wire.begin();
-  SPI.begin();
-  delay(1000);               // 센서·카메라가 깨어날 시간 + LED 확인 시간
+  delay(1000);               // 센서가 깨어날 시간 + LED 확인 시간
 
   runAll();
 }
@@ -327,6 +281,6 @@ void loop() {
   if (!Serial.available()) return;
   char c = Serial.read();
   if (c == 'a' || c == 'A') runAll();
-  else if (c >= '1' && c <= '6') { Serial.println(); runTest(c - '0'); printSummary(); }
+  else if (c >= '1' && c <= '0' + PARTS) { Serial.println(); runTest(c - '0'); printSummary(); }
   else if (c == 'm' || c == 'M') liveMonitor();
 }

@@ -13,7 +13,7 @@ cansat/
 │   ├── mobile_dashboard.h       휴대폰 전용 화면
 │   └── status_display.h         LED 매트릭스 상태 표시 / 안전한 시리얼 출력
 ├── lessons/                     ← 캠프용 단계별 코딩 수업 예제 9차시 (lessons/README.md)
-├── tests/PartsTest/             ← 부품 6가지 점검 예제 (tests/README.md)
+├── tests/PartsTest/             ← 센서 4가지 점검 예제 (tests/README.md)
 ├── docs/                        ← 사용자 매뉴얼, 기술 문서, 학생 활동지, 준비 체크리스트, 강의 슬라이드 (docs/README.md)
 └── ground_station/
     ├── cansat_ground_station.py PC 지상국 프로그램 (그래프, 사진, CSV 기록)
