@@ -23,7 +23,7 @@
 #include <Adafruit_BMP280.h>
 #include <TinyGPSPlus.h>
 
-const uint8_t MPU_ADDR = 0x68;
+uint8_t MPU_ADDR = 0x68;         // 보통 0x68, 모듈의 AD0 핀이 HIGH 면 0x69 (검사할 때 자동으로 찾음)
 const long GPS_BAUD = 9600;
 
 enum Result { NOT_RUN, PASS, WARN, FAIL };
@@ -120,7 +120,7 @@ void scanI2C() {
   }
   if (found == 0) Serial.print(" 없음! (SDA/SCL, 전원선 확인)");
   Serial.println();
-  Serial.println("  기대하는 주소: 0x38 AHT20, 0x68 MPU6050, 0x76 또는 0x77 BMP280 (0x30 은 카메라)");
+  Serial.println("  기대하는 주소: 0x38 AHT20, 0x68 MPU6050(또는 0x69), 0x76 또는 0x77 BMP280 (0x30 은 카메라)");
 }
 
 void testAHT() {
@@ -151,7 +151,12 @@ void testBMP() {
 
 void testMPU() {
   mpuOk = false;
-  if (!mpuWrite(0x6B, 0x80)) { report(3, FAIL, "응답 없음 (주소 0x68 확인)"); return; }
+  // 0x68 먼저, 안 되면 0x69 시도
+  MPU_ADDR = 0x68;
+  if (!mpuWrite(0x6B, 0x80)) {
+    MPU_ADDR = 0x69;
+    if (!mpuWrite(0x6B, 0x80)) { MPU_ADDR = 0x68; report(3, FAIL, "응답 없음 (주소 0x68/0x69, IIC 단자 배선 확인)"); return; }
+  }
   delay(100);
   mpuWrite(0x6B, 0x01);       // 깨우기
   delay(50);
@@ -164,7 +169,14 @@ void testMPU() {
   if (!mpuReadAll(a, g)) { report(3, FAIL, "값을 읽을 수 없어요"); return; }
   mpuOk = true;
   float total = sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
-  String s = "가속도 합 " + String(total, 2) + " g (가만히 두면 약 1), WHO_AM_I 0x" + String(who, HEX);
+  // WHO_AM_I 로 칩 이름 알아보기 (호환 칩도 같은 방법으로 읽을 수 있어요)
+  const char* chip = "호환 칩";
+  if (who == 0x68) chip = "MPU6050";
+  else if (who == 0x70) chip = "MPU6500";
+  else if (who == 0x71 || who == 0x73) chip = "MPU9250 계열";
+  else if (who == 0x19) chip = "MPU6886";
+  String s = "가속도 합 " + String(total, 2) + " g (가만히 두면 약 1), 주소 0x" + String(MPU_ADDR, HEX) +
+             ", " + chip + " (WHO_AM_I 0x" + String(who, HEX) + ")";
   if (total == 0) report(3, FAIL, s + "  값이 모두 0");
   else if (total < 0.8 || total > 1.2) report(3, WARN, s + "  캔위성을 가만히 두고 다시 검사");
   else report(3, PASS, s);
